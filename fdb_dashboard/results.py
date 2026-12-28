@@ -461,7 +461,7 @@ def more(state: State) -> dict[str, Any]:
         return _result("Nothing has been checked for where you live yet.")
     return _result(
         "Other free ways to remove your details.",
-        sections=[_section("Steps", [_item("", step) for step in steps])],
+        sections=[_section("", [_item("", step) for step in steps])],
     )
 
 

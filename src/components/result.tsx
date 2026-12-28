@@ -66,7 +66,7 @@ export function ResultView({
       )}
       {outcome.sections.map((section) => (
         <section className="result-section" key={section.title}>
-          <h3>{section.title}</h3>
+          {section.title && <h3>{section.title}</h3>}
           <ul className="result-list">
             {keyed(section.items, (item) => [
               item.title,

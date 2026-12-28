@@ -119,3 +119,4 @@ class Results(Base):
         result = self.run_command("more")
         self.assertTrue(result["ok"], result)
         self.assertTrue(result["result"]["sections"][0]["items"])
+        self.assertEqual(result["result"]["sections"][0]["title"], "")

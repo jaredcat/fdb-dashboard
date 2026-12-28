@@ -2,6 +2,19 @@
 
 A self-hosted dashboard for [f-ck_data_brokers](https://github.com/gary23w/f-ck_data_brokers). Track deletion and opt-out requests, read broker replies, and see which tasks still need your attention. Each person has a separate page, such as `https://dashboard.example.com/john`.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/requests-dark.png">
+  <img src="docs/screenshots/requests.png" alt="Requests that need action, with the first broker's form steps and copy buttons">
+</picture>
+
+| Outbox                                                                                                           | Brokers                                                                                                          |
+| ---------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| ![Letters waiting in the Outbox, with buttons to open, send, or leave out each one](docs/screenshots/outbox.png) | ![The broker list, with search and buttons to write to, correct, or skip a broker](docs/screenshots/brokers.png) |
+| **First-time setup**                                                                                             | **Admin**                                                                                                        |
+| ![The first setup step, asking for a person's details](docs/screenshots/setup.png)                               | ![The Admin page, listing people and their invite links](docs/screenshots/admin.png)                             |
+
+All names and requests shown are made up.
+
 The dashboard uses the existing f-ck_data_brokers data directory. Its backend calls the upstream package directly, so requests, storage and mail behave as they do there.
 
 Checking mail never sends anything to a broker. Actions under **Tools** and on each request run upstream commands after you confirm them (**Other places to opt out** opens right away); **Send queued mail** and **Run routine** (with sending ticked) send real email. Results link to the **Outbox** or the waiting forms when there is something to review. **Paste a reply** under **Tools** finds the request a reply answers, or asks you to choose one.
