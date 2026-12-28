@@ -1,6 +1,8 @@
 from collections.abc import Sequence
 from typing import Any
 
+MEANING: dict[str, str]
+
 def classify(
     text: str,
     learned: Sequence[Any] = (),

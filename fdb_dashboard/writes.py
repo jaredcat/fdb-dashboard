@@ -7,9 +7,9 @@ import tempfile
 from pathlib import Path
 from typing import Any, cast
 
-from fuck_data_brokers import commands, replies, roster, storage, tracker
+from fuck_data_brokers import commands, errors, person, replies, roster, storage, tracker
 
-from . import core, demo
+from . import core, demo, mailbox
 from .core import Unavailable
 
 # name: {argument: (type, default)}; a default of None means required.
@@ -50,13 +50,36 @@ def _arguments(name: str, given: object) -> dict[str, Any]:
     return result
 
 
+def _send(state: dict[str, Any], limit: int) -> None:
+    profile = person.need_profile(state)
+    allow_new = not tracker.needs_letters_warning(state)
+    if tracker.send_queue(state, limit, allow_new):
+        if not mailbox.ready_to_send(profile):
+            raise errors.Oops(
+                "No mailbox is set up for sending. Connect Gmail with connect-gmail, "
+                "or save SMTP settings with setup --mail smtp --remember in f-ck_data_brokers."
+            )
+        done = tracker.send_all(state, limit, interactive=False, first_letters=allow_new)
+        refused = [line for line in done if tracker.REFUSED in line]
+        sent = [line for line in done if line not in refused]
+        if refused:
+            print("Not sent: " + ", ".join(refused))
+        if sent:
+            print("Sent: " + ", ".join(sent))
+    else:
+        print("No email is waiting to be sent.")
+    held = tracker.held(state)
+    if held:
+        print("Not sent: " + ", ".join(sorted(set(held.values()))) + ". " + tracker.HELD)
+
+
 def _call(name: str, state: dict[str, Any], args: dict[str, Any]) -> object:
     if args.get("accept_warning"):
         tracker.accept_letters_warning(state)
     if name == "letters":
         commands.do_letters(state, args["limit"], args["match"])
     elif name == "send":
-        commands.do_send(state, args["limit"])
+        _send(state, args["limit"])
     elif name == "forms":
         commands.do_forms(state, args["limit"], args["match"])
     elif name == "chase":

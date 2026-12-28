@@ -16,6 +16,8 @@ from fuck_data_brokers import errors, mailsettings, storage, vault
 
 _lock = threading.RLock()
 _keychain = vault.access
+_instance_secret: str | None = None
+_depth = 0
 SECRETS = ("FDB_GMAIL_CLIENT_SECRET", "FDB_GMAIL_ACCESS_TOKEN", "FDB_GRAPH_ACCESS_TOKEN")
 
 
@@ -68,8 +70,18 @@ def access(settings: dict[str, Any], action: str = "read", value: str = "") -> s
 vault.access = access
 
 
-def _load_client_secret():
+def _load_client_secret(instance_secret: str | None):
+    client_id = os.environ.get("FDB_GMAIL_CLIENT_ID", "").strip()
     data = read_credentials()
+    if client_id:
+        os.environ.pop("FDB_GMAIL_CLIENT_SECRET", None)
+        settings = mailsettings.load()
+        if (
+            instance_secret
+            and settings.get("transport") == "gmail"
+            and settings.get("client_id") == client_id
+        ):
+            os.environ["FDB_GMAIL_CLIENT_SECRET"] = instance_secret
     if not data.get("client_secret"):
         return
     settings = mailsettings.load()
@@ -82,10 +94,15 @@ def person(home: str | Path | None = None, shared: bool = False) -> Generator[No
     """Hold the process and upstream locks with FDB_HOME set to home.
 
     shared=True means other people use this process, so secrets from the
-    environment must not follow into their data.
+    environment must not follow into their data. The Gmail client secret is
+    the exception for people who use the client named by FDB_GMAIL_CLIENT_ID.
     """
+    global _instance_secret, _depth
     with _lock:
         saved = {name: os.environ.get(name) for name in ("FDB_HOME", *SECRETS)}
+        if not _depth:
+            _instance_secret = saved["FDB_GMAIL_CLIENT_SECRET"]
+        _depth += 1
         try:
             if home:
                 os.environ["FDB_HOME"] = str(home)
@@ -93,9 +110,12 @@ def person(home: str | Path | None = None, shared: bool = False) -> Generator[No
                 for name in SECRETS:
                     os.environ.pop(name, None)
             with storage.one_at_a_time():
-                _load_client_secret()
+                _load_client_secret(_instance_secret)
                 yield
         finally:
+            _depth -= 1
+            if not _depth:
+                _instance_secret = None
             for name, value in saved.items():
                 if value is None:
                     os.environ.pop(name, None)

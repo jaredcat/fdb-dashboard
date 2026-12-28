@@ -132,6 +132,8 @@ def run(args: argparse.Namespace) -> int:
                 "FDB_DASHBOARD_USERS_FILE",
                 "FDB_DASHBOARD_PASSWORD_FILE",
                 "FDB_DASHBOARD_URL",
+                "FDB_GMAIL_CLIENT_ID",
+                "FDB_GMAIL_CLIENT_SECRET",
             ):
                 os.environ.pop(variable, None)
             import json

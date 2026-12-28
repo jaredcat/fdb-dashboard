@@ -12,6 +12,7 @@ from fuck_data_brokers import (
     inbound,
     person,
     regions,
+    replies,
     storage,
     tracker,
 )
@@ -214,6 +215,11 @@ def build(state: dict[str, Any], data: dict[str, Any]) -> dict[str, Any]:
         "messages": [m for m in messages if not m["ref"]],
         "counts": counts,
         "issues": issues,
+        "teach_kinds": [
+            [kind, REPLY_WORDS.get(kind, kind)]
+            for kind in sorted(replies.MEANING, key=lambda k: k != "done")
+            if kind != "unclear"
+        ],
         "last_scan": data.get("last_scan"),
         "updated": time.time(),
     }

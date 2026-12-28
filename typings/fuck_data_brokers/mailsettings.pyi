@@ -1,3 +1,16 @@
+import ssl
+from collections.abc import Mapping
 from typing import Any
 
 def load(profile: dict[str, Any] | None = None) -> dict[str, Any]: ...
+def save(settings: dict[str, Any], credential: str | None = None) -> None: ...
+def endpoint(
+    profile: dict[str, Any],
+    protocol: str,
+    settings: dict[str, Any] | None = None,
+    env: Mapping[str, str] | None = None,
+) -> dict[str, Any]: ...
+def context(options: dict[str, Any]) -> ssl.SSLContext: ...
+def password(
+    profile: dict[str, Any], protocol: str, options: dict[str, Any] | None = None
+) -> str: ...

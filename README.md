@@ -162,6 +162,8 @@ The proxy must remove incoming identity headers and set the header itself after 
 | `FDB_DASHBOARD_HOST`                 | `127.0.0.1`            | Listening address; the container uses `0.0.0.0`                            |
 | `FDB_DASHBOARD_PORT`                 | `8081`                 | Listening port                                                             |
 | `FDB_DASHBOARD_STATIC`               | `dist`                 | Directory holding the built web app                                        |
+| `FDB_GMAIL_CLIENT_ID`                | unset                  | Google OAuth client ID shared by everyone on this instance                 |
+| `FDB_GMAIL_CLIENT_SECRET`            | unset                  | Client secret for that shared Gmail client                                 |
 | `FDB_SCHEDULED_SEND`                 | `false`                | Set when another job sends queued mail; changes digest wording             |
 | `FDB_CLI`                            | built in               | Command name shown in digest instructions                                  |
 | `PROMPT_TOKEN`                       | unset                  | Secret that signs digest confirmation links                                |
@@ -171,6 +173,10 @@ The proxy must remove incoming identity headers and set the header itself after 
 | `NTFY_TOKEN`                         | unset                  | ntfy access token; all three are needed                                    |
 
 The dashboard uses the upstream tool's credential storage. It also supports a `gmail-credentials.json` file in a person's data directory for container deployments that store Gmail credentials there.
+
+When several people use the same Google OAuth client, set `FDB_GMAIL_CLIENT_ID` and `FDB_GMAIL_CLIENT_SECRET`. The secret is given only to people whose Gmail settings use that client ID. A secret saved in a person's `gmail-credentials.json` takes precedence.
+
+Mailboxes set up with `setup --mail smtp --remember` in f-ck_data_brokers are checked over IMAP, and their digests are sent over SMTP.
 
 ## Commands
 

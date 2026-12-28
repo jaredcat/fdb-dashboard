@@ -27,7 +27,7 @@ const limit = (value: number): Field => ({
   value,
 });
 
-const commands: Command[] = [
+const commands = (teachKinds: [string, string][]): Command[] => [
   {
     name: "send",
     label: "Send queued mail",
@@ -116,12 +116,7 @@ const commands: Command[] = [
       {
         key: "kind",
         label: "It means",
-        options: [
-          ["done", "They deleted it"],
-          ["no_record", "They hold nothing"],
-          ["acknowledged", "They received it"],
-          ["refused", "They refused"],
-        ],
+        options: teachKinds,
       },
       { key: "phrase", label: "Phrase" },
     ],
@@ -170,12 +165,15 @@ export function requestCommands(r: RequestItem): Command[] {
   ];
 }
 
-export function Tools({ run }: Readonly<{ run: (c: Command) => void }>) {
+export function Tools({
+  run,
+  teachKinds,
+}: Readonly<{ run: (c: Command) => void; teachKinds: [string, string][] }>) {
   return (
     <details className="tools">
       <summary>Tools</summary>
       <div className="buttons">
-        {commands.map((c) => (
+        {commands(teachKinds).map((c) => (
           <button
             key={c.name}
             onClick={() => {

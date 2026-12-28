@@ -545,7 +545,9 @@ function actionBlock(a: Action, controls: BoardControls) {
       className={"task" + (a.dismissed ? " task-dismissed" : "")}
       key={a.key}
     >
-      <p>{a.description || a.title}</p>
+      <p>
+        <LinkedText text={a.description || a.title} />
+      </p>
       {renderActions(a, controls)}
     </div>
   );
@@ -1122,7 +1124,7 @@ function Board({
       )}
       {data?.configured && (
         <>
-          <Tools run={setCommand} />
+          <Tools run={setCommand} teachKinds={data.teach_kinds ?? []} />
           <nav className="tabs" aria-label="Request views">
             {tabs.map((t) => (
               <button

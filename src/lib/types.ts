@@ -64,6 +64,7 @@ export interface Dashboard {
   messages: Message[];
   counts: Record<string, number>;
   issues: string[];
+  teach_kinds?: [string, string][];
   last_scan: number | null;
   updated: number;
 }

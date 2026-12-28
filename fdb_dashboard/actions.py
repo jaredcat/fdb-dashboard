@@ -11,7 +11,7 @@ import re
 import signal
 import time
 import urllib.parse
-from email.message import Message
+from email.message import EmailMessage, Message
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, cast
@@ -141,8 +141,56 @@ def part_text(part: Message | None) -> str:
         return payload.decode("utf-8", errors="replace")
 
 
+def _find_email(box: Any, item: dict[str, Any]) -> EmailMessage | None:
+    """The original message behind a scanned reply."""
+    from fuck_data_brokers import addresses, gmail, mailapi
+
+    from . import digest, mailbox
+
+    mid = (item.get("message_id") or "").strip().strip("<>")
+    stamp = int(item.get("time", 0))
+
+    def matches(ident: object, sender: object, subject: object) -> bool:
+        if mid:
+            return str(ident or "").strip().strip("<>") == mid
+        return addresses.sender(str(sender or "")) == item.get("sender") and digest.clean(
+            subject
+        ) == item.get("subject", "")
+
+    def parse(raw: bytes) -> EmailMessage:
+        return email.message_from_bytes(raw, policy=email.policy.default)
+
+    if isinstance(box, gmail.Gmail):
+        if mid:
+            query = "in:anywhere rfc822msgid:" + mid
+        else:
+            query = f"in:anywhere after:{max(0, stamp - 1)} before:{stamp + 2}"
+        params = urllib.parse.urlencode({"q": query, "includeSpamTrash": "true", "maxResults": 20})
+        found = mailapi.request(box.host, box.base + "/messages?" + params, box.headers)
+        for candidate in found.get("messages", []):
+            path = box.base + "/messages/" + mailapi.message_id(candidate["id"])
+            parsed = parse(box.download(path))
+            if matches(parsed["Message-ID"], parsed["From"], parsed["Subject"]):
+                return parsed
+        return None
+
+    since = max(0, stamp - 3600)
+    listing = (
+        box.messages(since, stamp + 3600) if isinstance(box, mailbox.Imap) else box.messages(since)
+    )
+    try:
+        for sender, subject, ident, arrived, _, download in listing:
+            if (mid or abs(arrived - stamp) <= 2) and matches(ident, sender, subject):
+                return parse(download())
+    finally:
+        close = getattr(listing, "close", None)
+        if close:
+            close()
+    return None
+
+
 def view_email(payload: dict[str, Any]) -> dict[str, Any]:
-    from fuck_data_brokers import addresses, gmail, mailapi, person
+    from fuck_data_brokers import gmail, person
 
     from . import demo, digest
 
@@ -158,33 +206,10 @@ def view_email(payload: dict[str, Any]) -> dict[str, Any]:
 
         try:
             box = digest.connect(profile)
-            if not isinstance(box, gmail.Gmail) or (
-                (box.address or "").lower() != profile["email"].lower()
-            ):
-                raise Unavailable("The dedicated Gmail account is not connected.", 503)
-            mid = (item.get("message_id") or "").strip().strip("<>")
-            stamp = int(item.get("time", 0))
-            if mid:
-                query = "in:anywhere rfc822msgid:" + mid
-            else:
-                query = f"in:anywhere after:{max(0, stamp - 1)} before:{stamp + 2}"
-            params = urllib.parse.urlencode(
-                {"q": query, "includeSpamTrash": "true", "maxResults": 20}
-            )
-            found = mailapi.request(box.host, box.base + "/messages?" + params, box.headers)
-            message = None
-            for candidate in found.get("messages", []):
-                path = box.base + "/messages/" + mailapi.message_id(candidate["id"])
-                parsed = email.message_from_bytes(box.download(path), policy=email.policy.default)
-                if mid:
-                    matches = str(parsed["Message-ID"] or "").strip().strip("<>") == mid
-                else:
-                    matches = addresses.sender(str(parsed["From"] or "")) == item.get(
-                        "sender"
-                    ) and digest.clean(parsed["Subject"]) == item.get("subject", "")
-                if matches:
-                    message = parsed
-                    break
+            if (box.address or "").lower() != profile["email"].lower():
+                raise Unavailable("The dedicated mailbox is not connected.", 503)
+            on_gmail = isinstance(box, gmail.Gmail)
+            message = _find_email(box, item)
         except Unavailable:
             raise
         except Exception as error:  # noqa: BLE001 - keep mailbox errors private
@@ -208,7 +233,10 @@ def view_email(payload: dict[str, Any]) -> dict[str, Any]:
         limit = 100_000
         if len(text) > limit:
             text = (
-                text[:limit] + "\n\n[This email was shortened. Open it in Gmail to read the rest.]"
+                text[:limit]
+                + "\n\n[This email was shortened. Open it in "
+                + ("Gmail" if on_gmail else "your mailbox")
+                + " to read the rest.]"
             )
         extra_links = [url for url in parser.links if url not in text][:50]
         attachments = [
@@ -230,9 +258,9 @@ def view_email(payload: dict[str, Any]) -> dict[str, Any]:
             "details": details,
             "email_text": text or "(This email has no text content.)",
             "extra_links": extra_links,
-            "gmail_link": digest.mail_link(
-                profile, item.get("message_id"), item.get("subject", "")
-            ),
+            "gmail_link": digest.mail_link(profile, item.get("message_id"), item.get("subject", ""))
+            if on_gmail
+            else "",
         }
 
 

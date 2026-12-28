@@ -566,6 +566,7 @@ input::placeholder {
 }
 .task p {
   margin-bottom: 10px;
+  overflow-wrap: anywhere;
 }
 .buttons {
   display: flex;

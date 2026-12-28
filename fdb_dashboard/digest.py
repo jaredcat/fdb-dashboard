@@ -29,9 +29,8 @@ from fuck_data_brokers import (
     storage,
     tracker,
 )
-from fuck_data_brokers.gmail import Gmail
 
-from . import config, core, summary
+from . import config, core, mailbox, summary
 
 CLI = config.cli_name()
 CLOSED = {"done", "no_record"}
@@ -127,7 +126,7 @@ def match_request(state: dict[str, Any], sender: str, subject: str, body: str, q
     return matches[0] if len(matches) == 1 else ""
 
 
-def scan_mailbox(state: dict[str, Any], data: dict[str, Any], box: Gmail) -> None:
+def scan_mailbox(state: dict[str, Any], data: dict[str, Any], box: Any) -> None:
     profile = state["profile"]
     mine = {a.lower() for a in person.own_emails(profile)}
     sent = [r["sent_at"] for r in state["requests"].values() if r.get("sent_at")]
@@ -294,7 +293,9 @@ def build(
             words = [
                 d
                 for d in shown
-                if "://" not in d and not d.startswith(("From:", "Subject:")) and CLI not in d
+                if ("://" not in d or (kind == "complaint" and d in details[:2]))
+                and not d.startswith(("From:", "Subject:"))
+                and CLI not in d
             ]
             structured.append(
                 {
@@ -806,7 +807,10 @@ def html_body(body: str, content: dict[str, Any] | None = None) -> str:
 
 
 def connect(profile: dict[str, Any]) -> Any:
-    return cloudmail.connect(mailsettings.load(profile))
+    settings = mailsettings.load(profile)
+    if mailbox.cloud(settings):
+        return cloudmail.connect(settings)
+    return mailbox.Imap(profile)
 
 
 def render(
@@ -841,7 +845,7 @@ def run(send: bool = False, issues: Sequence[str] = ()) -> int:
             print(f"To: {to}\nSubject: {subject}\n\n{body}", end="")
             return 0
         if box is None:
-            raise RuntimeError("Cannot send the digest because Gmail is unavailable.")
+            raise RuntimeError("Cannot send the digest because the mailbox is unavailable.")
         message = EmailMessage()
         message["From"] = profile["email"]
         message["To"] = to
