@@ -11,13 +11,15 @@ interface Field {
   value?: string | number | boolean;
   options?: [string, string][];
   optional?: boolean;
+  maxLength?: number;
 }
 export interface Command {
   name: string;
   label: string;
   explain: string;
   fields?: Field[];
-  preset?: Record<string, string>;
+  preset?: Record<string, unknown>;
+  about?: string;
 }
 
 const limit = (value: number): Field => ({
@@ -27,14 +29,16 @@ const limit = (value: number): Field => ({
   value,
 });
 
+export const sendCommand: Command = {
+  name: "send",
+  label: "Send queued mail",
+  explain:
+    "Sends real email from your mailbox to brokers. This cannot be undone.",
+  fields: [limit(20)],
+};
+
 const commands = (teachKinds: [string, string][]): Command[] => [
-  {
-    name: "send",
-    label: "Send queued mail",
-    explain:
-      "Sends real email from your mailbox to brokers. This cannot be undone.",
-    fields: [limit(20)],
-  },
+  sendCommand,
   {
     name: "letters",
     label: "Write letters",
@@ -123,9 +127,16 @@ const commands = (teachKinds: [string, string][]): Command[] => [
   },
 ];
 
+const problems: [string, string][] = [
+  ["broken", "The form or verification link failed"],
+  ["details", "It asks for extra information"],
+  ["retry", "Try again"],
+];
+
 export function requestCommands(r: RequestItem): Command[] {
   const preset = { ref: r.ref };
-  return [
+  const about = `${r.broker} · ${r.ref}`;
+  const list: Command[] = [
     {
       name: "reply",
       label: "Paste a reply",
@@ -133,36 +144,76 @@ export function requestCommands(r: RequestItem): Command[] {
       fields: [{ key: "text", label: "The reply", type: "long" }],
       preset,
     },
-    {
-      name: "sent",
+  ];
+  const { sent, submit, noid, formproblem } = r.commands;
+  if (sent)
+    list.push({
+      name: "outbox_sent",
       label: "I sent this myself",
-      explain: "Records that you sent this request.",
+      explain: "Records that you sent this email yourself.",
+      preset: { ids: [sent] },
+    });
+  if (submit)
+    list.push({
+      name: "sent",
+      label: "I submitted the form",
+      explain: "Records that you submitted this broker's form.",
       preset,
-    },
-    {
+    });
+  if (noid)
+    list.push({
       name: "noid",
       label: "Form demands ID",
       explain: "Writes an answer declining to upload identification.",
       preset,
-    },
-    {
+    });
+  if (formproblem.length > 0)
+    list.push({
       name: "formproblem",
-      label: "Form problem",
-      explain: "Records a problem with this broker's form.",
+      label: formproblem.includes("retry") ? "Resume request" : "Form problem",
+      explain: formproblem.includes("retry")
+        ? "Takes this request off hold."
+        : "Records a problem with this broker's form.",
       fields: [
         {
           key: "reason",
           label: "Problem",
-          options: [
-            ["broken", "The form or verification link failed"],
-            ["details", "It asks for extra information"],
-            ["retry", "Try again"],
-          ],
+          options: problems.filter(([id]) => formproblem.includes(id)),
+        },
+      ],
+      preset,
+    });
+  list.push(
+    {
+      name: "their_ref",
+      label: r.their_ref ? "Edit broker reference" : "Add broker reference",
+      explain:
+        "Saves the number this broker gave your request, so later letters can quote it.",
+      fields: [
+        {
+          key: "number",
+          label: "Broker reference",
+          value: r.their_ref,
+          maxLength: 60,
         },
       ],
       preset,
     },
-  ];
+    r.skipped
+      ? {
+          name: "skip_broker",
+          label: "Stop skipping this broker",
+          explain: `${r.broker} can receive requests again.`,
+          preset: { ref: r.ref, undo: true },
+        }
+      : {
+          name: "skip_broker",
+          label: "Skip this broker",
+          explain: `Stops writing to ${r.broker}. Unsent email for this broker is discarded. Requests already sent stay on record.`,
+          preset: { ref: r.ref, undo: false },
+        },
+  );
+  return list.map((c) => ({ ...c, about }));
 }
 
 export function Tools({
@@ -298,6 +349,7 @@ export function CommandDialog({
     return (
       <input
         required={!field.optional}
+        maxLength={field.maxLength}
         value={String(value)}
         onChange={(event) => {
           set(event.target.value);
@@ -317,7 +369,7 @@ export function CommandDialog({
         if (!busy) close();
       }}
     >
-      {command.preset?.ref && <p className="muted">{command.preset.ref}</p>}
+      {command.about && <p className="muted">{command.about}</p>}
       {result && !warning ? (
         <pre className={result.ok ? "output" : "output error"}>
           {result.message}

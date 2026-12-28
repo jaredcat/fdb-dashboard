@@ -979,6 +979,28 @@ dialog::backdrop {
   accent-color: var(--accent);
   box-shadow: none;
 }
+.request-actions {
+  margin-top: 12px;
+}
+.outbox-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px 20px;
+  margin-bottom: 4px;
+}
+.outbox-head p {
+  flex: 1 1 320px;
+  margin: 0;
+}
+.outbox-meta {
+  margin: 14px 0;
+}
+.outbox-meta > div {
+  grid-template-columns: 72px 1fr;
+  margin: 4px 0;
+}
 .output {
   white-space: pre-wrap;
   overflow-wrap: anywhere;

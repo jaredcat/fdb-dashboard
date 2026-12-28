@@ -11,13 +11,15 @@ from fuck_data_brokers import (
     formcheck,
     inbound,
     person,
+    records,
     regions,
     replies,
+    roster,
     storage,
     tracker,
 )
 
-from . import actions, core, demo, digest
+from . import actions, core, demo, digest, outbox
 from .core import Unavailable
 
 REPLY_WORDS = {
@@ -56,6 +58,8 @@ def empty() -> dict[str, Any]:
     return {
         "configured": False,
         "requests": [],
+        "outbox": [],
+        "manual_mail": True,
         "actions": [],
         "dismissed": [],
         "messages": [],
@@ -129,6 +133,55 @@ def _history(
     return sorted(entries, key=lambda e: (e["date"], e["time"]), reverse=True)
 
 
+FORM_REPLIES = ("use_form", "click_link", "wants_details", "wants_id")
+OPEN = ("sent", "acknowledged", "answered")
+
+
+def _commands(
+    state: dict[str, Any],
+    request: dict[str, Any],
+    broker: dict[str, Any],
+    queued: list[dict[str, Any]],
+    messages: list[dict[str, Any]],
+    can_submit: bool,
+) -> dict[str, Any]:
+    """The request actions that apply now, mirroring upstream's own checks."""
+    ref, key, status = request["ref"], request["broker"], request.get("state", "")
+    skipped = key in state.get("skip", ())
+    sent = bool(request.get("sent_at"))
+    form = records.form_waiting(request)
+    via_form = request.get("via") == "form"
+    usable = bool(broker) and not broker.get("left_out") and regions.allowed(state, request)
+    usable = usable and (sent or not (roster.apps_avoided(state) and roster.is_app(key)))
+    result: dict[str, Any] = {"sent": "", "submit": False, "noid": False, "formproblem": []}
+    if not usable:
+        return result
+    if form:
+        result["submit"] = not can_submit and not skipped
+    elif len(queued) == 1:
+        result["sent"] = queued[0]["id"]
+    result["noid"] = not skipped and (form or (via_form and status in OPEN))
+    if skipped:
+        return result
+    if status == "form_blocked":
+        result["formproblem"] = ["retry"]
+        return result
+    involved = (
+        form
+        or via_form
+        or bool(request.get("form_url"))
+        or any(m["kind"] in FORM_REPLIES for m in messages)
+    )
+    blocked = any(m["ref"] == ref and m["label"] != "reminder" for m in state.get("mail", []))
+    if involved and not blocked and (form or (sent and status in OPEN)):
+        result["formproblem"] = [
+            reason
+            for reason in ("broken", "details")
+            if "form_" + reason not in request.get("answers", [])
+        ]
+    return result
+
+
 def build(state: dict[str, Any], data: dict[str, Any]) -> dict[str, Any]:
     profile = person.need_profile(state)
     messages = _messages(data)
@@ -140,6 +193,8 @@ def build(state: dict[str, Any], data: dict[str, Any]) -> dict[str, Any]:
     dismissed_refs = {a["ref"] for a in hidden if a["ref"]}
     words = tracker.request_states(state)
     skipped = set(state.get("skip", ()))
+    queued = outbox.listing(state)
+    submittable = {a["ref"] for a in active if a["can_submit"]}
 
     requests: list[dict[str, Any]] = []
     for ref, request in state["requests"].items():
@@ -177,6 +232,8 @@ def build(state: dict[str, Any], data: dict[str, Any]) -> dict[str, Any]:
         note, withheld = formcheck.saved_check(state, request)
         if ref in with_action and with_action[ref]["form"]:
             form = with_action[ref]["form"]
+        own = [m for m in messages if m["ref"] == ref]
+        mine = [item for item in queued if item["ref"] == ref]
         requests.append(
             {
                 "ref": ref,
@@ -193,7 +250,12 @@ def build(state: dict[str, Any], data: dict[str, Any]) -> dict[str, Any]:
                 "subject": request.get("subject", ""),
                 "body": "" if withheld else request.get("body", ""),
                 "history": _history(state, request, messages),
-                "messages": [m for m in messages if m["ref"] == ref],
+                "messages": own,
+                "to": broker.get("email", ""),
+                "their_ref": request.get("their_ref", ""),
+                "skipped": request["broker"] in skipped,
+                "queued": len(mine),
+                "commands": _commands(state, request, broker, mine, own, ref in submittable),
             }
         )
 
@@ -210,6 +272,8 @@ def build(state: dict[str, Any], data: dict[str, Any]) -> dict[str, Any]:
         "name": profile.get("name", ""),
         "mailbox": profile.get("email", ""),
         "requests": requests,
+        "outbox": queued,
+        "manual_mail": not state.get("simplelogin"),
         "actions": active,
         "dismissed": hidden,
         "messages": [m for m in messages if not m["ref"]],

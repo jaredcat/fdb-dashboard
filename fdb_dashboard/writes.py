@@ -9,7 +9,7 @@ from typing import Any, cast
 
 from fuck_data_brokers import commands, errors, person, replies, roster, storage, tracker
 
-from . import core, demo, mailbox
+from . import core, demo, mailbox, outbox
 from .core import Unavailable
 
 # name: {argument: (type, default)}; a default of None means required.
@@ -21,6 +21,10 @@ COMMANDS: dict[str, dict[str, tuple[type, Any]]] = {
     "routine": {"limit": (int, 20), "send": (bool, False)},
     "reply": {"ref": (str, None), "text": (str, None)},
     "sent": {"ref": (str, None)},
+    "outbox_sent": {"ids": (list, None)},
+    "outbox_leave": {"id": (str, None)},
+    "their_ref": {"ref": (str, None), "number": (str, None)},
+    "skip_broker": {"ref": (str, None), "undo": (bool, False)},
     "noid": {"ref": (str, None)},
     "formproblem": {"ref": (str, None), "reason": (str, None)},
     "skip": {"text": (str, None), "undo": (bool, False)},
@@ -42,7 +46,13 @@ def _arguments(name: str, given: object) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for key, (kind, default) in spec.items():
         value = values.get(key, default)
-        if type(value) is not kind or (default is None and not value.strip()):
+        if type(value) is not kind:
+            raise Unavailable(f"A valid {key} is required.", 400)
+        if kind is list:
+            items = cast("list[object]", value)
+            if not items or not all(isinstance(i, str) and i.strip() for i in items):
+                raise Unavailable(f"A valid {key} is required.", 400)
+        elif default is None and not value.strip():
             raise Unavailable(f"A valid {key} is required.", 400)
         result[key] = value
     if "limit" in result and not 1 <= result["limit"] <= 100:
@@ -100,6 +110,21 @@ def _call(name: str, state: dict[str, Any], args: dict[str, Any]) -> object:
             Path(file.name).unlink()
     elif name == "sent":
         print(tracker.record_sent(state, [args["ref"]]) or "Recorded.")
+    elif name == "outbox_sent":
+        done = outbox.mark_sent(state, args["ids"])
+        print(f"Recorded {len(done)} email{'s' * (len(done) != 1)} as sent.")
+    elif name == "outbox_leave":
+        print(outbox.leave_out(state, args["id"]))
+    elif name == "their_ref":
+        tracker.set_their_ref(state, args["ref"], args["number"])
+        print("Saved the broker's reference.")
+    elif name == "skip_broker":
+        request = state["requests"].get(args["ref"])
+        if not request:
+            raise errors.Oops("That request is no longer on record.")
+        broker = state["brokers"].get(request["broker"], {}).get("name", request["broker"])
+        outbox.skip(state, request["broker"], args["undo"])
+        print(("No longer skipping " if args["undo"] else "Skipping ") + broker + ".")
     elif name == "noid":
         commands.do_noid(state, args["ref"])
     elif name == "formproblem":

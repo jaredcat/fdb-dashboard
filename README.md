@@ -6,6 +6,8 @@ The dashboard uses the existing f-ck_data_brokers data directory. Its backend ca
 
 Checking mail never sends anything to a broker. Actions under **Tools** and on each request run upstream commands after you confirm them; **Send queued mail** and **Run routine** (with sending ticked) send real email. Some command output refers to files or terminal commands in the data directory.
 
+The **Outbox** tab lists letters and follow-ups waiting to go out. You can review each one, open it in your mail app or Gmail, copy it, mark it as sent, or leave it out. Each request's details show the recipient, subject, and the broker's own reference, and offer only the actions that apply to that request.
+
 ## Try the demo
 
 ```sh

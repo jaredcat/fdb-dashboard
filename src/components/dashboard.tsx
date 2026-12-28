@@ -14,6 +14,8 @@ import { tabs } from "../lib/types";
 import { api, ApiError } from "../lib/api";
 import { authErrors } from "../lib/search";
 import { Modal } from "./modal";
+import { Outbox } from "./outbox";
+import { CopyButton, External, LinkedText, safe } from "./shared";
 import { ThemeToggle } from "./theme-toggle";
 import { CommandDialog, requestCommands, Tools, type Command } from "./tools";
 
@@ -45,65 +47,12 @@ function LocalDate({
   return <>{text}</>;
 }
 
-function safe(url: string) {
-  try {
-    const parsed = new URL(url);
-    return parsed.protocol === "https:" || parsed.protocol === "http:"
-      ? parsed.href
-      : "";
-  } catch {
-    return "";
-  }
-}
-
-function External({
-  href,
-  children,
-  className,
-}: Readonly<{
-  href: string;
-  children: React.ReactNode;
-  className?: string;
-}>) {
-  const url = safe(href);
-  if (!url) return null;
-  return (
-    <a
-      href={url}
-      target="_blank"
-      rel="noopener noreferrer"
-      className={className}
-    >
-      {children}
-    </a>
-  );
-}
-
 function domain(url: string) {
   try {
     return new URL(url).hostname.replace(/^www\./, "");
   } catch {
     return "";
   }
-}
-
-function LinkedText({ text }: Readonly<{ text: string }>) {
-  return (
-    <>
-      {text.split(/(https?:\/\/[^\s<>"']+)/g).map((part, index) => {
-        if (index % 2 === 0)
-          return <React.Fragment key={index}>{part}</React.Fragment>;
-        let end = part.length;
-        while (end > 0 && ".,;:!?)]".includes(part.charAt(end - 1))) end--;
-        return (
-          <React.Fragment key={index}>
-            <External href={part.slice(0, end)}>{part.slice(0, end)}</External>
-            {part.slice(end)}
-          </React.Fragment>
-        );
-      })}
-    </>
-  );
 }
 
 export function App({
@@ -454,7 +403,7 @@ interface BoardControls {
   isMatch: (reference: string, extra?: string) => boolean;
   perform: (action: Action, kind: string) => Promise<void>;
   openEmail: (key: string) => Promise<void>;
-  copy: (text: string) => Promise<void>;
+  reviewOutbox: () => void;
   toggle: (reference: string) => void;
   setConfirm: (
     value: {
@@ -466,7 +415,7 @@ interface BoardControls {
 
 function renderActions(
   a: Action,
-  { busy, openEmail, perform, setConfirm }: BoardControls,
+  { busy, openEmail, perform, reviewOutbox, setConfirm }: BoardControls,
 ) {
   if (a.dismissed)
     return (
@@ -492,6 +441,11 @@ function renderActions(
     );
   return (
     <div className="buttons">
+      {(a.kind === "pending" || a.kind === "failed") && (
+        <button className="primary" onClick={reviewOutbox}>
+          Review outbox
+        </button>
+      )}
       {a.form && (
         <External className="button primary" href={a.form}>
           Open broker form ↗
@@ -546,7 +500,14 @@ function actionBlock(a: Action, controls: BoardControls) {
       key={a.key}
     >
       <p>
-        <LinkedText text={a.description || a.title} />
+        <LinkedText
+          text={
+            a.description ||
+            (a.kind === "pending"
+              ? "Review the waiting emails in the Outbox before they go out."
+              : a.title)
+          }
+        />
       </p>
       {renderActions(a, controls)}
     </div>
@@ -554,7 +515,7 @@ function actionBlock(a: Action, controls: BoardControls) {
 }
 
 function details(r: RequestItem, controls: BoardControls) {
-  const { copy, openEmail } = controls;
+  const { openEmail } = controls;
   return (
     <div className="details" id={"details-" + r.ref}>
       <div className="detail-grid">
@@ -565,6 +526,22 @@ function details(r: RequestItem, controls: BoardControls) {
               <dt>Reference</dt>
               <dd>{r.ref}</dd>
             </div>
+            <div>
+              <dt>Broker reference</dt>
+              <dd>{r.their_ref || "—"}</dd>
+            </div>
+            {r.to && (
+              <div>
+                <dt>To</dt>
+                <dd>{r.to}</dd>
+              </div>
+            )}
+            {r.subject && (
+              <div>
+                <dt>Subject</dt>
+                <dd>{r.subject}</dd>
+              </div>
+            )}
             <div>
               <dt>Sent</dt>
               <dd>{<LocalDate value={r.sent_at} />}</dd>
@@ -591,7 +568,17 @@ function details(r: RequestItem, controls: BoardControls) {
             )}
           </div>
           {r.form_note && <p className="muted">{r.form_note}</p>}
-          <div className="buttons">
+          {r.queued > 0 && (
+            <div className="task">
+              <p>
+                {r.queued === 1
+                  ? "An email for this request is waiting in the Outbox."
+                  : `${String(r.queued)} emails for this request are waiting in the Outbox.`}
+              </p>
+              <button onClick={controls.reviewOutbox}>Review outbox</button>
+            </div>
+          )}
+          <div className="buttons request-actions">
             {requestCommands(r).map((item) => (
               <button
                 key={item.name}
@@ -607,13 +594,7 @@ function details(r: RequestItem, controls: BoardControls) {
             <details className="prepared">
               <summary>Prepared request text</summary>
               <pre>{r.body}</pre>
-              <button
-                onClick={() => {
-                  void copy(r.body);
-                }}
-              >
-                Copy request text
-              </button>
+              <CopyButton text={r.body} label="Copy request text" />
             </details>
           )}
           {r.messages.length > 0 && (
@@ -694,6 +675,7 @@ function requestRow(
             <div className="meta">
               {r.website && <span>{domain(r.website)}</span>}
               <span>{r.ref}</span>
+              {r.their_ref && <span>Broker ref {r.their_ref}</span>}
             </div>
           </div>
           <span className={"badge badge-" + r.status}>{r.status_label}</span>
@@ -802,7 +784,7 @@ function renderActionRows(controls: BoardControls, data: Dashboard) {
 
 function renderRows(controls: BoardControls): React.ReactNode[] {
   const { data, tab, isMatch } = controls;
-  if (!data) return [];
+  if (!data || tab === "outbox") return [];
   if (tab === "action" || tab === "dismissed")
     return renderActionRows(controls, data);
   return data.requests
@@ -820,6 +802,27 @@ function renderRows(controls: BoardControls): React.ReactNode[] {
         ) : undefined,
       ),
     );
+}
+
+function emptyText(tab: Tab, search: string, status: string) {
+  const retry = "Try a different search or clear the filters.";
+  if (tab === "outbox")
+    return search
+      ? ["No matching emails", retry]
+      : [
+          "Nothing waiting to send",
+          "Letters and follow-ups you prepare will wait here for review.",
+        ];
+  if (search || status) return ["No matching requests", retry];
+  if (tab === "action")
+    return [
+      "Nothing needs your attention",
+      "New tasks will appear here when a broker needs something from you.",
+    ];
+  return [
+    "No requests in this view",
+    "Requests will appear here as their status changes.",
+  ];
 }
 
 function Board({
@@ -951,15 +954,10 @@ function Board({
     }
   }
 
-  async function copy(text: string) {
-    try {
-      await navigator.clipboard.writeText(text);
-      setNotice("Request text copied.");
-    } catch {
-      setError(
-        "Could not copy automatically. Select and copy the request text below.",
-      );
-    }
+  function reviewOutbox() {
+    setSearch("");
+    setStatus("");
+    changeTab("outbox");
   }
 
   function toggle(reference: string) {
@@ -982,6 +980,8 @@ function Board({
       r?.broker,
       r?.website,
       r?.status_label,
+      r?.their_ref,
+      r?.to,
       ...(r?.messages ?? []).map((m) => m.subject + " " + m.sender),
     ]
       .join(" ")
@@ -1000,12 +1000,18 @@ function Board({
     isMatch,
     perform,
     openEmail,
-    copy,
+    reviewOutbox,
     toggle,
     setConfirm,
     setCommand,
   };
   const rows = renderRows(controls);
+  const outbox = (data?.outbox ?? []).filter((item) =>
+    [item.broker, item.ref, item.to, item.subject, item.kind]
+      .join(" ")
+      .toLowerCase()
+      .includes(query),
+  );
 
   useEffect(() => {
     setTab(initialTab);
@@ -1014,6 +1020,7 @@ function Board({
   function count(id: Tab) {
     if (!data) return 0;
     if (id === "action") return data.actions.length;
+    if (id === "outbox") return data.outbox.length;
     if (id === "dismissed") {
       const references = new Set(data.dismissed.map((a) => a.ref || a.key));
       for (const r of data.requests) {
@@ -1028,16 +1035,24 @@ function Board({
     ...new Map((data?.requests ?? []).map((r) => [r.status, r.status_label])),
   ].toSorted((a, b) => a[1].localeCompare(b[1]));
 
-  let emptyTitle = "No requests in this view";
-  let emptyDescription = "Requests will appear here as their status changes.";
-  if (search || status) {
-    emptyTitle = "No matching requests";
-    emptyDescription = "Try a different search or clear the filters.";
-  } else if (tab === "action") {
-    emptyTitle = "Nothing needs your attention";
-    emptyDescription =
-      "New tasks will appear here when a broker needs something from you.";
-  }
+  const [emptyTitle, emptyDescription] = emptyText(tab, search, status);
+  let list: React.ReactNode = (
+    <div className="panel empty">
+      <h2>{emptyTitle}</h2>
+      <p className="muted">{emptyDescription}</p>
+    </div>
+  );
+  if (tab === "outbox" && data && outbox.length > 0)
+    list = (
+      <Outbox
+        items={outbox}
+        total={data.outbox.length}
+        mailbox={data.mailbox ?? ""}
+        manual={data.manual_mail}
+        run={setCommand}
+      />
+    );
+  else if (rows.length > 0) list = rows;
 
   let confirmLabel = "Dismiss reminder";
   if (busy) confirmLabel = "Saving…";
@@ -1145,29 +1160,35 @@ function Board({
               <span className="sr-only">Search requests</span>
               <input
                 type="search"
-                placeholder="Search brokers, references, or replies"
+                placeholder={
+                  tab === "outbox"
+                    ? "Search waiting emails"
+                    : "Search brokers, references, or replies"
+                }
                 value={search}
                 onChange={(event) => {
                   setSearch(event.target.value);
                 }}
               />
             </label>
-            <label>
-              <span className="sr-only">Filter by status</span>
-              <select
-                value={status}
-                onChange={(event) => {
-                  setStatus(event.target.value);
-                }}
-              >
-                <option value="">All statuses</option>
-                {statuses.map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </label>
+            {tab !== "outbox" && (
+              <label>
+                <span className="sr-only">Filter by status</span>
+                <select
+                  value={status}
+                  onChange={(event) => {
+                    setStatus(event.target.value);
+                  }}
+                >
+                  <option value="">All statuses</option>
+                  {statuses.map(([value, label]) => (
+                    <option key={value} value={value}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             {(search || status) && (
               <button
                 className="quiet"
@@ -1180,16 +1201,7 @@ function Board({
               </button>
             )}
           </div>
-          <div className="list">
-            {rows.length > 0 ? (
-              rows
-            ) : (
-              <div className="panel empty">
-                <h2>{emptyTitle}</h2>
-                <p className="muted">{emptyDescription}</p>
-              </div>
-            )}
-          </div>
+          <div className="list">{list}</div>
         </>
       )}
 

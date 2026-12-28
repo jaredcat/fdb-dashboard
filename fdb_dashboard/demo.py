@@ -115,11 +115,49 @@ def seed(root: str) -> dict[str, dict[str, Any]]:
                     "form": site + "/privacy" if kind == "use_form" else "",
                 }
         data: dict[str, Any] = {"messages": messages, "last_scan": now}
+        mail: list[dict[str, str]] = []
         if slug == "john":
             data["dismissed"] = ["mail-0000000a"]
+            requests["req-00000005"]["their_ref"] = "MA-48213"
+            for number, company, sent in (
+                (11, "Larkspur Listings", None),
+                (12, "Tidewater Trace", now - 50 * 86400),
+            ):
+                ref, key = f"req-{number:08x}", f"demo-{number}"
+                brokers[key] = {
+                    "name": company,
+                    "email": f"privacy@broker{number}.example.com",
+                    "website": f"https://broker{number}.example.com",
+                }
+                subject = f"Request to delete personal information [{ref}]"
+                log = [f"{_day((sent or now) - 86400)}  Request prepared."]
+                if sent:
+                    log += [f"{_day(sent)}  Sent.", f"{_day(now)}  Reminder written."]
+                    mail.append(
+                        {
+                            "ref": ref,
+                            "label": "reminder",
+                            "subject": "Reminder: " + subject,
+                            "body": f"I have not had a reply to my request to delete the personal information you hold about {name}.",
+                        }
+                    )
+                requests[ref] = {
+                    "ref": ref,
+                    "broker": key,
+                    "law": "ccpa",
+                    "state": "sent" if sent else "draft",
+                    "subject": subject,
+                    "body": f"Please delete the personal information you hold about {name} and stop selling or sharing it.",
+                    "sent_at": sent or 0,
+                    "due_at": sent + 45 * 86400 if sent else 0,
+                    "answers": [],
+                    "log": log,
+                    "sent_ids": [],
+                    **({"reminded": now} if sent else {}),
+                }
         with core.person(home, shared=True):
             state = storage.load()
-            state.update(profile=profile, brokers=brokers, requests=requests, mail=[])
+            state.update(profile=profile, brokers=brokers, requests=requests, mail=mail)
             storage.save(state)
             core.write_private(storage.record_file("digest.json"), data)
         people[slug] = {"home": str(home), "name": name}

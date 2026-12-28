@@ -53,12 +53,37 @@ export interface RequestItem {
   body: string;
   history: History[];
   messages: Message[];
+  to: string;
+  their_ref: string;
+  skipped: boolean;
+  queued: number;
+  commands: {
+    sent: string;
+    submit: boolean;
+    noid: boolean;
+    formproblem: string[];
+  };
+}
+export interface OutboxItem {
+  id: string;
+  ref: string;
+  label: string;
+  kind: string;
+  broker: string;
+  to: string;
+  sender: string;
+  subject: string;
+  body: string;
+  held: boolean;
+  refused: boolean;
 }
 export interface Dashboard {
   configured: boolean;
   name?: string;
   mailbox?: string;
   requests: RequestItem[];
+  outbox: OutboxItem[];
+  manual_mail: boolean;
   actions: Action[];
   dismissed: Action[];
   messages: Message[];
@@ -75,11 +100,17 @@ export interface Email {
   extra_links: string[];
   gmail_link: string;
 }
-export type Tab = "action" | "waiting" | "completed" | "dismissed" | "all";
+export type Tab =
+  "action" | "outbox" | "waiting" | "completed" | "dismissed" | "all";
 export const tabs: { id: Tab; label: string }[] = [
   { id: "action", label: "Needs action" },
+  { id: "outbox", label: "Outbox" },
   { id: "waiting", label: "Waiting on broker" },
   { id: "completed", label: "Completed" },
   { id: "dismissed", label: "Dismissed" },
   { id: "all", label: "All requests" },
+];
+export type View = "requests";
+export const views: { id: View; label: string }[] = [
+  { id: "requests", label: "Requests" },
 ];
