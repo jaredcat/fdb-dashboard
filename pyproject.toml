@@ -25,6 +25,7 @@ packages = ["fdb_dashboard"]
 [dependency-groups]
 dev = [
     "basedpyright>=1.40.3",
+    "coverage>=7.18.1",
     "ruff>=0.17.8",
 ]
 
@@ -41,3 +42,11 @@ include = ["fdb_dashboard", "pytests"]
 typeCheckingMode = "strict"
 venvPath = "."
 venv = ".venv"
+
+[tool.coverage.run]
+source = ["fdb_dashboard"]
+relative_files = true
+branch = true
+
+[tool.coverage.xml]
+output = "coverage.xml"

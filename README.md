@@ -294,6 +294,8 @@ uv run ruff check           # lint Python
 uv run ruff format          # format Python (CI runs it with --check)
 uv run basedpyright         # strict type check
 uv run python -m unittest discover -s pytests
+uv run coverage run -m unittest discover -s pytests
+uv run coverage xml         # Cobertura report for SonarQube
 npm run lint
 npm run format:check
 ```
