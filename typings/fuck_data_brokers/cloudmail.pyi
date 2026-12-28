@@ -1,0 +1,3 @@
+from typing import Any
+
+def connect(settings: dict[str, Any], interactive: bool = False) -> Any: ...

@@ -1,0 +1,6 @@
+from typing import Any
+
+def add_broker(
+    state: dict[str, Any], name: str, email: str, website: str = "", by_assistant: bool = False
+) -> str: ...
+def keep_current(state: dict[str, Any]) -> dict[str, Any]: ...

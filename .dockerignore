@@ -1,0 +1,17 @@
+.venv
+**/__pycache__
+**/.ruff_cache
+node_modules
+dist
+.output
+.tanstack
+.git
+.env
+data
+people.json
+users.json
+gmail-credentials.json
+state.json
+digest.json
+client_secret*.json
+.cursor

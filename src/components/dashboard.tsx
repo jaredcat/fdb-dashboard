@@ -1,0 +1,1204 @@
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { Link, useNavigate } from "@tanstack/react-router";
+
+import type {
+  Action,
+  Dashboard,
+  Email,
+  Person,
+  RequestItem,
+  Session,
+  Tab,
+} from "../lib/types";
+import { tabs } from "../lib/types";
+import { api, ApiError } from "../lib/api";
+import { Modal } from "./modal";
+import { CommandDialog, requestCommands, Tools, type Command } from "./tools";
+
+function LocalDate({
+  value,
+  hasTime = false,
+  calendar,
+}: Readonly<{
+  value?: number | null;
+  hasTime?: boolean;
+  calendar?: string;
+}>) {
+  const parsed = new Date(
+    calendar === undefined ? (value ?? 0) * 1000 : calendar + "T12:00:00",
+  );
+  let text: string;
+  if (calendar === undefined && !value) {
+    text = "—";
+  } else if (calendar !== undefined && Number.isNaN(parsed.getTime())) {
+    text = calendar;
+  } else {
+    text = parsed.toLocaleString(undefined, {
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+      ...(hasTime && { hour: "numeric", minute: "2-digit" }),
+    });
+  }
+  return <>{text}</>;
+}
+
+function safe(url: string) {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" || parsed.protocol === "http:"
+      ? parsed.href
+      : "";
+  } catch {
+    return "";
+  }
+}
+
+function External({
+  href,
+  children,
+  className,
+}: Readonly<{
+  href: string;
+  children: React.ReactNode;
+  className?: string;
+}>) {
+  const url = safe(href);
+  if (!url) return null;
+  return (
+    <a
+      href={url}
+      target="_blank"
+      rel="noopener noreferrer"
+      className={className}
+    >
+      {children}
+    </a>
+  );
+}
+
+function domain(url: string) {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return "";
+  }
+}
+
+function LinkedText({ text }: Readonly<{ text: string }>) {
+  return (
+    <>
+      {text.split(/(https?:\/\/[^\s<>"']+)/g).map((part, index) => {
+        if (index % 2 === 0)
+          return <React.Fragment key={index}>{part}</React.Fragment>;
+        let end = part.length;
+        while (end > 0 && ".,;:!?)]".includes(part.charAt(end - 1))) end--;
+        return (
+          <React.Fragment key={index}>
+            <External href={part.slice(0, end)}>{part.slice(0, end)}</External>
+            {part.slice(end)}
+          </React.Fragment>
+        );
+      })}
+    </>
+  );
+}
+
+export function App({
+  slug,
+  initialTab = "action",
+}: Readonly<{
+  slug: string;
+  initialTab?: Tab;
+}>) {
+  const navigate = useNavigate();
+  const [session, setSession] = useState<Session | null>(null);
+  const [error, setError] = useState("");
+  const load = useCallback(async () => {
+    try {
+      setSession(await api<Session>("/api/session"));
+      setError("");
+    } catch (error_) {
+      setError((error_ as Error).message);
+    }
+  }, []);
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const onlyPerson =
+    !slug && session?.user && session.people.length === 1
+      ? session.people[0].slug
+      : "";
+  useEffect(() => {
+    if (onlyPerson) {
+      void navigate({
+        to: "/$person",
+        params: { person: onlyPerson },
+        search: {},
+        replace: true,
+      });
+    }
+  }, [navigate, onlyPerson]);
+
+  if (!session)
+    return (
+      <main className="center">
+        {error ? (
+          <div className="panel">
+            <h1>FDB Dashboard</h1>
+            <p className="error">{error}</p>
+            <button
+              onClick={() => {
+                void load();
+              }}
+            >
+              Try again
+            </button>
+          </div>
+        ) : (
+          <p role="status">Loading dashboard…</p>
+        )}
+      </main>
+    );
+
+  if (!session.user) {
+    if (session.mode === "proxy")
+      return (
+        <main className="center">
+          <div className="panel">
+            <h1>Sign-in required</h1>
+            <p>Open this dashboard through your organization's sign-in page.</p>
+          </div>
+        </main>
+      );
+    return <Login done={load} />;
+  }
+
+  const person = session.people.find((p) => p.slug === slug);
+
+  async function logout() {
+    try {
+      await api("/api/logout", {});
+      await load();
+    } catch (error_) {
+      setError((error_ as Error).message);
+    }
+  }
+
+  return (
+    <>
+      <header className="topbar">
+        <div className="topbar-inner">
+          <Link className="brand" to="/" search={{}}>
+            FDB Dashboard
+          </Link>
+          <div className="account">
+            {session.people.length > 1 && (
+              <label className="person-select">
+                <span>Person</span>
+                <select
+                  value={person?.slug ?? ""}
+                  onChange={(event) => {
+                    if (event.target.value) {
+                      void navigate({
+                        to: "/$person",
+                        params: { person: event.target.value },
+                        search: {},
+                      });
+                    }
+                  }}
+                >
+                  {!person && <option value="">Choose a person</option>}
+                  {session.people.map((p) => (
+                    <option key={p.slug} value={p.slug}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <span className="username">{session.user}</span>
+            {session.mode === "password" && (
+              <button
+                className="quiet"
+                onClick={() => {
+                  void logout();
+                }}
+              >
+                Sign out
+              </button>
+            )}
+          </div>
+        </div>
+      </header>
+      {session.demo && (
+        <div className="demo">
+          Demo mode — all people and requests are fictional.
+        </div>
+      )}
+      {error && (
+        <div className="container error" role="alert">
+          {error}
+        </div>
+      )}
+      {person ? (
+        <Board
+          key={person.slug}
+          person={person}
+          expired={load}
+          initialTab={initialTab}
+        />
+      ) : (
+        <main className="container">
+          <h1>{slug ? "Dashboard not available" : "Choose a person"}</h1>
+          {slug && (
+            <p className="muted">
+              This page does not exist or you do not have access to it.
+            </p>
+          )}
+          {session.people.length > 0 ? (
+            <ul className="people-list">
+              {session.people.map((p) => (
+                <li key={p.slug}>
+                  <Link to="/$person" params={{ person: p.slug }} search={{}}>
+                    {p.name}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p>No dashboards are assigned to your account.</p>
+          )}
+        </main>
+      )}
+    </>
+  );
+}
+
+function Login({ done }: Readonly<{ done: () => Promise<void> }>) {
+  const [username, setUsername] = useState("admin");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function submit(event: React.SyntheticEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      await api("/api/login", { username, password });
+      await done();
+    } catch (error_) {
+      setError((error_ as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <main className="center">
+      <form
+        className="panel login"
+        onSubmit={(event) => {
+          void submit(event);
+        }}
+      >
+        <h1>FDB Dashboard</h1>
+        <p className="muted">Sign in to track your data broker requests.</p>
+        <label>
+          Username
+          <input
+            autoComplete="username"
+            value={username}
+            onChange={(event) => {
+              setUsername(event.target.value);
+            }}
+            required
+          />
+        </label>
+        <label>
+          Password
+          <input
+            type="password"
+            autoComplete="current-password"
+            value={password}
+            onChange={(event) => {
+              setPassword(event.target.value);
+            }}
+            required
+            autoFocus
+          />
+        </label>
+        {error && (
+          <p className="error" role="alert">
+            {error}
+          </p>
+        )}
+        <button className="primary" disabled={busy}>
+          {busy ? "Signing in…" : "Sign in"}
+        </button>
+      </form>
+    </main>
+  );
+}
+
+function EmailContent({
+  email,
+}: Readonly<{ email: { data?: Email; error?: string } }>) {
+  if (email.error)
+    return (
+      <p className="error" role="alert">
+        {email.error}
+      </p>
+    );
+  if (!email.data) return <p role="status">Loading email…</p>;
+  return (
+    <>
+      <dl className="email-details">
+        {email.data.details.map(([label, value]) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+      </dl>
+      <div className="email-body">
+        <LinkedText text={email.data.email_text} />
+      </div>
+      {email.data.extra_links.length > 0 && (
+        <>
+          <h3>Other links in this email</h3>
+          <ul className="extra-links">
+            {email.data.extra_links.map((url) => (
+              <li key={url}>
+                <External href={url}>{url}</External>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {email.data.gmail_link && (
+        <p>
+          <External href={email.data.gmail_link}>Open in Gmail ↗</External>
+        </p>
+      )}
+    </>
+  );
+}
+
+interface BoardControls {
+  setCommand: (command: Command) => void;
+  data: Dashboard | null;
+  requests: Map<string, RequestItem>;
+  tab: Tab;
+  busy: string;
+  expanded: Set<string>;
+  isMatch: (reference: string, extra?: string) => boolean;
+  perform: (action: Action, kind: string) => Promise<void>;
+  openEmail: (key: string) => Promise<void>;
+  copy: (text: string) => Promise<void>;
+  toggle: (reference: string) => void;
+  setConfirm: (
+    value: {
+      action: Action;
+      kind: "submit" | "dismiss" | "handled";
+    } | null,
+  ) => void;
+}
+
+function renderActions(
+  a: Action,
+  { busy, openEmail, perform, setConfirm }: BoardControls,
+) {
+  if (a.dismissed)
+    return (
+      <div className="buttons">
+        {a.key.startsWith("mail-") && (
+          <button
+            onClick={() => {
+              void openEmail(a.key);
+            }}
+          >
+            Read reply
+          </button>
+        )}
+        <button
+          disabled={!!busy}
+          onClick={() => {
+            void perform(a, "restore");
+          }}
+        >
+          Restore reminder
+        </button>
+      </div>
+    );
+  return (
+    <div className="buttons">
+      {a.form && (
+        <External className="button primary" href={a.form}>
+          Open broker form ↗
+        </External>
+      )}
+      {a.key.startsWith("mail-") && (
+        <button
+          onClick={() => {
+            void openEmail(a.key);
+          }}
+        >
+          Read reply
+        </button>
+      )}
+      {a.can_submit && (
+        <button
+          disabled={!!busy}
+          onClick={() => {
+            setConfirm({ action: a, kind: "submit" });
+          }}
+        >
+          I submitted the form
+        </button>
+      )}
+      {a.key.startsWith("mail-") && (
+        <button
+          disabled={!!busy}
+          onClick={() => {
+            void perform(a, "handled");
+          }}
+        >
+          Mark as handled
+        </button>
+      )}
+      <button
+        className="quiet"
+        disabled={!!busy}
+        onClick={() => {
+          setConfirm({ action: a, kind: "dismiss" });
+        }}
+      >
+        Dismiss
+      </button>
+    </div>
+  );
+}
+
+function actionBlock(a: Action, controls: BoardControls) {
+  return (
+    <div
+      className={"task" + (a.dismissed ? " task-dismissed" : "")}
+      key={a.key}
+    >
+      <p>{a.description || a.title}</p>
+      {renderActions(a, controls)}
+    </div>
+  );
+}
+
+function details(r: RequestItem, controls: BoardControls) {
+  const { copy, openEmail } = controls;
+  return (
+    <div className="details" id={"details-" + r.ref}>
+      <div className="detail-grid">
+        <section>
+          <h3>Request</h3>
+          <dl>
+            <div>
+              <dt>Reference</dt>
+              <dd>{r.ref}</dd>
+            </div>
+            <div>
+              <dt>Sent</dt>
+              <dd>{<LocalDate value={r.sent_at} />}</dd>
+            </div>
+            <div>
+              <dt>Response due</dt>
+              <dd>{<LocalDate value={r.due_at} />}</dd>
+            </div>
+            <div>
+              <dt>Method</dt>
+              <dd>{r.via === "form" ? "Online form" : "Email"}</dd>
+            </div>
+          </dl>
+          <div className="buttons">
+            {r.form && (
+              <External className="button" href={r.form}>
+                Open broker form ↗
+              </External>
+            )}
+            {r.website && (
+              <External className="button" href={r.website}>
+                Broker website ↗
+              </External>
+            )}
+          </div>
+          {r.form_note && <p className="muted">{r.form_note}</p>}
+          <div className="buttons">
+            {requestCommands(r).map((item) => (
+              <button
+                key={item.name}
+                onClick={() => {
+                  controls.setCommand(item);
+                }}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+          {r.body && (
+            <details className="prepared">
+              <summary>Prepared request text</summary>
+              <pre>{r.body}</pre>
+              <button
+                onClick={() => {
+                  void copy(r.body);
+                }}
+              >
+                Copy request text
+              </button>
+            </details>
+          )}
+          {r.messages.length > 0 && (
+            <>
+              <h3>Replies</h3>
+              <ul className="replies">
+                {r.messages.map((m) => (
+                  <li key={m.key}>
+                    <button
+                      className="link"
+                      onClick={() => {
+                        void openEmail(m.key);
+                      }}
+                    >
+                      {m.subject || "(no subject)"}
+                    </button>
+                    <span className="muted">
+                      {m.sender} · {<LocalDate value={m.time} hasTime />}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </section>
+        <section>
+          <h3>History</h3>
+          {r.history.length > 0 ? (
+            <ol className="history">
+              {r.history.map((h, index) => (
+                <li key={index}>
+                  <time>
+                    {h.exact ? (
+                      <LocalDate value={h.time} hasTime />
+                    ) : (
+                      <LocalDate calendar={h.date} />
+                    )}
+                  </time>
+                  <span>
+                    {h.message ? (
+                      <button
+                        className="link"
+                        onClick={() => {
+                          if (h.message) void openEmail(h.message);
+                        }}
+                      >
+                        {h.text}
+                      </button>
+                    ) : (
+                      h.text
+                    )}
+                  </span>
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <p className="muted">No history recorded.</p>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}
+
+function requestRow(
+  r: RequestItem,
+  controls: BoardControls,
+  content?: React.ReactNode,
+) {
+  const { expanded, toggle } = controls;
+  const isOpen = expanded.has(r.ref);
+  return (
+    <article className="request" key={r.ref}>
+      <div className="request-main">
+        <div className="request-heading">
+          <div className="broker">
+            <h2>{r.broker}</h2>
+            <div className="meta">
+              {r.website && <span>{domain(r.website)}</span>}
+              <span>{r.ref}</span>
+            </div>
+          </div>
+          <span className={"badge badge-" + r.status}>{r.status_label}</span>
+        </div>
+        {content}
+        <div className="request-footer">
+          <span className="meta">
+            <span>
+              {r.sent_at ? (
+                <>
+                  Sent <LocalDate value={r.sent_at} />
+                </>
+              ) : (
+                "Not sent"
+              )}
+            </span>
+            {r.due_at && !["done", "no_record"].includes(r.status) && (
+              <span>Response due {<LocalDate value={r.due_at} />}</span>
+            )}
+            {r.messages.length > 0 && (
+              <span>
+                {r.messages.length}{" "}
+                {r.messages.length === 1 ? "reply" : "replies"}
+              </span>
+            )}
+          </span>
+          <button
+            className="link"
+            aria-expanded={isOpen}
+            aria-controls={"details-" + r.ref}
+            onClick={() => {
+              toggle(r.ref);
+            }}
+          >
+            {isOpen ? "Hide details" : "View details"}
+          </button>
+        </div>
+      </div>
+      {isOpen && details(r, controls)}
+    </article>
+  );
+}
+
+function renderUnmatched(
+  key: string,
+  group: Action[],
+  controls: BoardControls,
+  data: Dashboard,
+) {
+  const m = data.messages.find((item) => item.key === group[0].key);
+  return (
+    <article className="request" key={key}>
+      <div className="request-main">
+        <div className="request-heading">
+          <div className="broker">
+            <h2>{m?.subject || group[0].title}</h2>
+            {m && (
+              <div className="meta">
+                <span>{m.sender}</span>
+                <span>{<LocalDate value={m.time} />}</span>
+              </div>
+            )}
+          </div>
+          <span className="badge">
+            {m ? "Unmatched email" : "Needs attention"}
+          </span>
+        </div>
+        {group.map((action) => actionBlock(action, controls))}
+      </div>
+    </article>
+  );
+}
+
+function renderActionRows(controls: BoardControls, data: Dashboard) {
+  const { tab, requests, isMatch } = controls;
+  const list = (tab === "action" ? data.actions : data.dismissed).filter((a) =>
+    isMatch(a.ref, a.title + " " + a.description),
+  );
+  const groups = new Map<string, Action[]>();
+  for (const a of list) {
+    const key = a.ref || a.key;
+    groups.set(key, [...(groups.get(key) ?? []), a]);
+  }
+  const rows: React.ReactNode[] = [];
+  for (const [key, group] of groups) {
+    const r = requests.get(group[0].ref);
+    rows.push(
+      r
+        ? requestRow(
+            r,
+            controls,
+            <>{group.map((action) => actionBlock(action, controls))}</>,
+          )
+        : renderUnmatched(key, group, controls, data),
+    );
+  }
+  if (tab === "dismissed") {
+    for (const r of data.requests) {
+      if (r.category === "dismissed" && !groups.has(r.ref) && isMatch(r.ref)) {
+        rows.push(requestRow(r, controls));
+      }
+    }
+  }
+  return rows;
+}
+
+function renderRows(controls: BoardControls): React.ReactNode[] {
+  const { data, tab, isMatch } = controls;
+  if (!data) return [];
+  if (tab === "action" || tab === "dismissed")
+    return renderActionRows(controls, data);
+  return data.requests
+    .filter((r) => (tab === "all" || r.category === tab) && isMatch(r.ref))
+    .map((r) =>
+      requestRow(
+        r,
+        controls,
+        r.category === "action" ? (
+          <>
+            {data.actions
+              .filter((a) => a.ref === r.ref)
+              .map((action) => actionBlock(action, controls))}
+          </>
+        ) : undefined,
+      ),
+    );
+}
+
+function Board({
+  person,
+  expired,
+  initialTab,
+}: Readonly<{
+  person: Person;
+  expired: () => Promise<void>;
+  initialTab: Tab;
+}>) {
+  interface Confirm {
+    action: Action;
+    kind: "submit" | "dismiss" | "handled";
+  }
+  const navigate = useNavigate();
+  const base = `/api/people/${encodeURIComponent(person.slug)}`;
+  const [data, setData] = useState<Dashboard | null>(null);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [tab, setTab] = useState<Tab>(initialTab);
+  const [search, setSearch] = useState("");
+  const [status, setStatus] = useState("");
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [busy, setBusy] = useState("");
+  const [confirm, setConfirm] = useState<Confirm | null>(null);
+  const [email, setEmail] = useState<{ data?: Email; error?: string } | null>(
+    null,
+  );
+  const [command, setCommand] = useState<Command | null>(null);
+  const sequence = useRef(0);
+  const emailSequence = useRef(0);
+
+  const report = useCallback(
+    (failure: unknown) => {
+      if (failure instanceof ApiError && failure.status === 401) void expired();
+      setError((failure as Error).message);
+    },
+    [expired],
+  );
+
+  const load = useCallback(async () => {
+    const current = ++sequence.current;
+    try {
+      const result = await api<Dashboard>(base);
+      if (current === sequence.current) {
+        setData(result);
+        setError("");
+      }
+    } catch (error_) {
+      if (current === sequence.current) report(error_);
+    }
+  }, [base, report]);
+
+  useEffect(() => {
+    // Read current state whenever the browser opens a dashboard.
+    void load();
+    const refresh = () => {
+      if (document.visibilityState === "visible") void load();
+    };
+    const timer = globalThis.setInterval(refresh, 15_000);
+    document.addEventListener("visibilitychange", refresh);
+    window.addEventListener("focus", refresh);
+    return () => {
+      globalThis.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [load]);
+
+  function changeTab(next: Tab) {
+    setTab(next);
+    void navigate({
+      to: "/$person",
+      params: { person: person.slug },
+      search: { tab: next },
+      replace: true,
+    });
+  }
+
+  async function perform(action: Action, kind: string) {
+    setBusy(action.key);
+    setNotice("");
+    try {
+      const result = await api<{ message: string }>(base + "/action", {
+        action: kind,
+        key: action.key,
+        fingerprint: action.fingerprint,
+      });
+      setConfirm(null);
+      await load();
+      setNotice(result.message);
+    } catch (error_) {
+      setConfirm(null);
+      await load();
+      report(error_);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function checkMail() {
+    setBusy("refresh");
+    setNotice("");
+    try {
+      const result = await api<{ message: string }>(base + "/refresh", {});
+      await load();
+      setNotice(result.message);
+    } catch (error_) {
+      await load();
+      report(error_);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function openEmail(key: string) {
+    const current = ++emailSequence.current;
+    setEmail({});
+    try {
+      const result = await api<Email>(
+        `${base}/email/${encodeURIComponent(key)}`,
+      );
+      if (current === emailSequence.current) setEmail({ data: result });
+    } catch (error_) {
+      if (error_ instanceof ApiError && error_.status === 401) void expired();
+      if (current === emailSequence.current)
+        setEmail({ error: (error_ as Error).message });
+    }
+  }
+
+  async function copy(text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setNotice("Request text copied.");
+    } catch {
+      setError(
+        "Could not copy automatically. Select and copy the request text below.",
+      );
+    }
+  }
+
+  function toggle(reference: string) {
+    setExpanded((previous) => {
+      const next = new Set(previous);
+      if (next.has(reference)) next.delete(reference);
+      else next.add(reference);
+      return next;
+    });
+  }
+
+  const requests = new Map((data?.requests ?? []).map((r) => [r.ref, r]));
+  const query = search.trim().toLowerCase();
+
+  function isMatch(reference: string, extra = "") {
+    const r = requests.get(reference);
+    const text = [
+      extra,
+      reference,
+      r?.broker,
+      r?.website,
+      r?.status_label,
+      ...(r?.messages ?? []).map((m) => m.subject + " " + m.sender),
+    ]
+      .join(" ")
+      .toLowerCase();
+    return (
+      (!query || text.includes(query)) && (!status || r?.status === status)
+    );
+  }
+
+  const controls: BoardControls = {
+    data,
+    requests,
+    tab,
+    busy,
+    expanded,
+    isMatch,
+    perform,
+    openEmail,
+    copy,
+    toggle,
+    setConfirm,
+    setCommand,
+  };
+  const rows = renderRows(controls);
+
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
+
+  function count(id: Tab) {
+    if (!data) return 0;
+    if (id === "action") return data.actions.length;
+    if (id === "dismissed") {
+      const references = new Set(data.dismissed.map((a) => a.ref || a.key));
+      for (const r of data.requests) {
+        if (r.category === "dismissed") references.add(r.ref);
+      }
+      return references.size;
+    }
+    return data.counts[id] ?? 0;
+  }
+
+  const statuses = [
+    ...new Map((data?.requests ?? []).map((r) => [r.status, r.status_label])),
+  ].toSorted((a, b) => a[1].localeCompare(b[1]));
+
+  let emptyTitle = "No requests in this view";
+  let emptyDescription = "Requests will appear here as their status changes.";
+  if (search || status) {
+    emptyTitle = "No matching requests";
+    emptyDescription = "Try a different search or clear the filters.";
+  } else if (tab === "action") {
+    emptyTitle = "Nothing needs your attention";
+    emptyDescription =
+      "New tasks will appear here when a broker needs something from you.";
+  }
+
+  let confirmLabel = "Dismiss reminder";
+  if (busy) confirmLabel = "Saving…";
+  else if (confirm?.kind === "submit")
+    confirmLabel = "Yes, I submitted the form";
+
+  return (
+    <main className="container">
+      <div className="page-head">
+        <div>
+          <h1>{data?.name || person.name}</h1>
+          <p className="muted">
+            Data broker requests{data?.mailbox ? ` · ${data.mailbox}` : ""}
+          </p>
+        </div>
+        {data?.configured && (
+          <div className="refresh">
+            <button
+              onClick={() => {
+                void checkMail();
+              }}
+              disabled={!!busy}
+            >
+              {busy === "refresh"
+                ? "Checking mailbox…"
+                : "Check for new replies"}
+            </button>
+            <span className="muted">
+              Last checked:{" "}
+              {data.last_scan ? (
+                <LocalDate value={data.last_scan} hasTime />
+              ) : (
+                "Never"
+              )}
+            </span>
+          </div>
+        )}
+      </div>
+
+      {error && (
+        <div className="alert" role="alert">
+          <span>{error}</span>
+          <button
+            onClick={() => {
+              void load();
+            }}
+          >
+            Reload
+          </button>
+        </div>
+      )}
+      {notice && (
+        <div className="notice" role="status">
+          <span>{notice}</span>
+          <button
+            className="quiet"
+            onClick={() => {
+              setNotice("");
+            }}
+          >
+            Close
+          </button>
+        </div>
+      )}
+      {data?.issues.map((issue, index) => (
+        <div className="alert" key={index} role="alert">
+          {issue}
+        </div>
+      ))}
+
+      {!data && !error && <p role="status">Loading requests…</p>}
+      {data && !data.configured && (
+        <div className="panel empty">
+          <h2>Profile not set up</h2>
+          <p>Set up this person in f-ck_data_brokers, then reload this page.</p>
+          <button
+            onClick={() => {
+              void load();
+            }}
+          >
+            Reload
+          </button>
+        </div>
+      )}
+      {data?.configured && (
+        <>
+          <Tools run={setCommand} />
+          <nav className="tabs" aria-label="Request views">
+            {tabs.map((t) => (
+              <button
+                key={t.id}
+                className={tab === t.id ? "selected" : ""}
+                aria-current={tab === t.id ? "page" : undefined}
+                onClick={() => {
+                  changeTab(t.id);
+                }}
+              >
+                {t.label}
+                <span className="count">{count(t.id)}</span>
+              </button>
+            ))}
+          </nav>
+          <div className="filters">
+            <label className="search">
+              <span className="sr-only">Search requests</span>
+              <input
+                type="search"
+                placeholder="Search brokers, references, or replies"
+                value={search}
+                onChange={(event) => {
+                  setSearch(event.target.value);
+                }}
+              />
+            </label>
+            <label>
+              <span className="sr-only">Filter by status</span>
+              <select
+                value={status}
+                onChange={(event) => {
+                  setStatus(event.target.value);
+                }}
+              >
+                <option value="">All statuses</option>
+                {statuses.map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {(search || status) && (
+              <button
+                className="quiet"
+                onClick={() => {
+                  setSearch("");
+                  setStatus("");
+                }}
+              >
+                Clear filters
+              </button>
+            )}
+          </div>
+          <div className="list">
+            {rows.length > 0 ? (
+              rows
+            ) : (
+              <div className="panel empty">
+                <h2>{emptyTitle}</h2>
+                <p className="muted">{emptyDescription}</p>
+              </div>
+            )}
+          </div>
+        </>
+      )}
+
+      {confirm && (
+        <Modal
+          title={
+            confirm.kind === "submit"
+              ? "Have you submitted this form?"
+              : "Dismiss this reminder?"
+          }
+          close={() => {
+            if (!busy) setConfirm(null);
+          }}
+        >
+          <p>
+            <strong>
+              {requests.get(confirm.action.ref)?.broker || confirm.action.title}
+            </strong>
+          </p>
+          {confirm.action.ref && <p className="muted">{confirm.action.ref}</p>}
+          <p>
+            {confirm.kind === "submit"
+              ? "Only confirm if you have submitted the form on the broker's website. This records your submission and continues tracking the broker's response."
+              : "This hides the reminder from the dashboard and future digests. The broker's request status stays the same, and you can restore the reminder later."}
+          </p>
+          <div className="buttons dialog-actions">
+            <button
+              disabled={!!busy}
+              onClick={() => {
+                setConfirm(null);
+              }}
+            >
+              Cancel
+            </button>
+            <button
+              className="primary"
+              disabled={!!busy}
+              onClick={() => {
+                void perform(confirm.action, confirm.kind);
+              }}
+            >
+              {confirmLabel}
+            </button>
+          </div>
+        </Modal>
+      )}
+
+      {command && (
+        <CommandDialog
+          command={command}
+          path={base + "/command"}
+          done={load}
+          expired={expired}
+          close={() => {
+            setCommand(null);
+          }}
+        />
+      )}
+
+      {email && (
+        <Modal
+          title={email.data?.title || "Original email"}
+          close={() => {
+            emailSequence.current++;
+            setEmail(null);
+          }}
+        >
+          <EmailContent email={email} />
+        </Modal>
+      )}
+    </main>
+  );
+}

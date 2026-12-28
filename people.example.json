@@ -1,0 +1,12 @@
+{
+  "john": {
+    "name": "John",
+    "home": "/data/john",
+    "users": ["admin"]
+  },
+  "sam": {
+    "name": "Sam",
+    "home": "/data/sam",
+    "users": ["admin", "sam"]
+  }
+}

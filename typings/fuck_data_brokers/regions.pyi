@@ -1,0 +1,3 @@
+from typing import Any
+
+def allowed(state: dict[str, Any], request: dict[str, Any]) -> bool: ...

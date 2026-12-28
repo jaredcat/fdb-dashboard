@@ -1,0 +1,47 @@
+[project]
+name = "fdb-dashboard"
+version = "0.1.0"
+description = "Web dashboard for fuck_data_brokers"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+# Pinned exactly: the dashboard calls upstream's internal Python modules and
+# shares state.json with scheduled runs of the same release.
+dependencies = [
+    "fuck-data-brokers==1.0.0.post202612271848",
+]
+
+[project.scripts]
+fdb-dashboard = "fdb_dashboard.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["fdb_dashboard"]
+
+[dependency-groups]
+dev = [
+    "basedpyright>=1.40.3",
+    "ruff>=0.17.8",
+]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "N", "UP", "B", "BLE", "C4", "PTH", "RET", "RUF", "S", "SIM"]
+# The formatter owns line length; long user-facing sentences stay on one line.
+ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+# Stubs keep upstream's names.
+"typings/**" = ["N818"]
+
+[tool.basedpyright]
+include = ["fdb_dashboard", "pytests"]
+typeCheckingMode = "strict"
+venvPath = "."
+venv = ".venv"
+stubPath = "typings"

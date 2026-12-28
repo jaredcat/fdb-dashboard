@@ -1,0 +1,152 @@
+# FDB Dashboard
+
+A self-hosted dashboard for [f-ck_data_brokers](https://github.com/gary23w/f-ck_data_brokers). Track deletion and opt-out requests, read broker replies, and see which tasks still need your attention. Each person has a separate page, such as `https://dashboard.example.com/john`.
+
+The dashboard uses the existing f-ck_data_brokers data directory. Its backend calls the upstream package directly, so requests, storage and mail behave as they do there.
+
+Checking mail never sends anything to a broker. Actions under **Tools** and on each request run upstream commands after you confirm them; **Send queued mail** and **Run routine** (with sending ticked) send real email. Some command output refers to files or terminal commands in the data directory.
+
+## Try the demo
+
+```sh
+git clone https://github.com/jaredcat/fdb-dashboard.git
+cd fdb-dashboard
+docker build -t fdb-dashboard .
+docker run --rm -p 127.0.0.1:8081:8081 fdb-dashboard demo --host 0.0.0.0
+```
+
+Open `http://localhost:8081` and sign in as `admin` with `demo-password-only`. Demo data is fictional and is discarded when the container stops.
+
+## Docker Compose
+
+1. Create a data directory for each person and set up f-ck_data_brokers in that directory. The container runs as user and group `1000`, so those directories must be owned by that user.
+2. Copy `people.example.json` to `people.json` and edit the names, paths, and allowed users.
+3. Create a `.env` file containing `FDB_DASHBOARD_PASSWORD` with at least 12 characters.
+4. Run `docker compose up -d --build`.
+
+For example:
+
+```sh
+mkdir -p data/john
+chmod 700 data/john
+cp people.example.json people.json
+```
+
+```json
+{
+  "john": {
+    "name": "John",
+    "home": "/data/john",
+    "users": ["admin"]
+  }
+}
+```
+
+The default Compose configuration listens only on localhost. Use an HTTPS reverse proxy to access it from other devices, and set `FDB_DASHBOARD_URL` to the public HTTPS address.
+
+## Run without Docker
+
+The backend is Python (3.11 or later) and the web app is React. Node.js 22 or later is needed to build the web app.
+
+```sh
+npm ci
+npm run build
+uv sync
+FDB_HOME=/absolute/path/to/fdb FDB_DASHBOARD_PASSWORD='replace-with-a-long-password' uv run fdb-dashboard serve
+```
+
+Use `uv run fdb-dashboard` in place of `fdb-dashboard` below.
+
+With a single default directory, the dashboard is available at `/me`. Set `FDB_DASHBOARD_CONFIG` to a JSON file to choose different paths or add more people. Each person must have a separate directory. Additional people can be added by creating another directory, configuring their mailbox there, and adding an entry to this file.
+
+## Authentication
+
+Password authentication is enabled by default. The default username is `admin`.
+
+To support multiple login accounts, run `fdb-dashboard hash-password` for each account and save the resulting hashes in a JSON file:
+
+```json
+{
+  "admin": "scrypt$...",
+  "sam": "scrypt$..."
+}
+```
+
+Set `FDB_DASHBOARD_USERS_FILE` to that file. The `users` list for each person controls who can access that person's dashboard. `["*"]` allows every authenticated user in password mode.
+
+For an authenticating reverse proxy, set:
+
+```sh
+FDB_DASHBOARD_AUTH=proxy
+FDB_DASHBOARD_PROXY_HEADER=X-authentik-username
+FDB_DASHBOARD_TRUSTED_PROXIES=192.0.2.10/32
+```
+
+The proxy must remove incoming identity headers and set the header itself after authentication. Only the listed proxy addresses are trusted. Every person must have an explicit `users` list in proxy mode.
+
+## Configuration
+
+| Variable                        | Default                | Purpose                                                            |
+| ------------------------------- | ---------------------- | ------------------------------------------------------------------ |
+| `FDB_DASHBOARD_CONFIG`          | unset                  | Path to the people configuration file                              |
+| `FDB_DASHBOARD_PEOPLE`          | unset                  | People configuration as inline JSON                                |
+| `FDB_HOME`                      | `~/.fuck_data_brokers` | Data directory when no people configuration is provided            |
+| `FDB_DASHBOARD_URL`             | unset                  | Public base URL; enables short digest emails with a dashboard link |
+| `FDB_DASHBOARD_AUTH`            | `password`             | `password` or `proxy`                                              |
+| `FDB_DASHBOARD_USERNAME`        | `admin`                | Username for the single-password login                             |
+| `FDB_DASHBOARD_PASSWORD`        | unset                  | Login password; `FDB_DASHBOARD_PASSWORD_FILE` can point to a file  |
+| `FDB_DASHBOARD_USERS_FILE`      | unset                  | JSON file containing usernames and password hashes                 |
+| `FDB_DASHBOARD_PROXY_HEADER`    | `X-authentik-username` | Identity header supplied by the trusted proxy                      |
+| `FDB_DASHBOARD_TRUSTED_PROXIES` | unset                  | Comma-separated trusted proxy IP addresses or networks             |
+| `FDB_DASHBOARD_REFRESH_SECONDS` | `1800`                 | Interval between mailbox checks; `0` disables periodic checks      |
+| `FDB_DASHBOARD_HOST`            | `127.0.0.1`            | Listening address; the container uses `0.0.0.0`                    |
+| `FDB_DASHBOARD_PORT`            | `8081`                 | Listening port                                                     |
+| `FDB_DASHBOARD_STATIC`          | `dist`                 | Directory holding the built web app                                |
+| `FDB_SCHEDULED_SEND`            | `false`                | Set when another job sends queued mail; changes digest wording     |
+| `FDB_CLI`                       | built in               | Command name shown in digest instructions                          |
+| `PROMPT_TOKEN`                  | unset                  | Secret that signs digest confirmation links                        |
+| `PROMPT_PUBLIC_URL`             | unset                  | Public address of those links; both are needed to add links        |
+| `NTFY_URL`                      | unset                  | ntfy server told when a scheduled digest cannot be sent            |
+| `NTFY_TOPIC`                    | unset                  | ntfy topic                                                         |
+| `NTFY_TOKEN`                    | unset                  | ntfy access token; all three are needed                            |
+
+The dashboard uses the upstream tool's credential storage. It also supports a `gmail-credentials.json` file in a person's data directory for container deployments that store Gmail credentials there.
+
+## Commands
+
+```sh
+fdb-dashboard serve
+fdb-dashboard refresh --person john
+fdb-dashboard digest --person john
+fdb-dashboard digest --person john --send
+fdb-dashboard digest-to --person john you@example.com
+fdb-dashboard digest-done --person john KEY
+fdb-dashboard connect-gmail --person john
+fdb-dashboard scheduled-digest
+fdb-dashboard serve-actions
+```
+
+Without `--person`, `digest` and `refresh` process every configured person. Schedule the digest with cron or another scheduler. The email contains counts, recent changes, errors, and a link to the dashboard. `scheduled-digest` reads the mailbox first and then sends the digest; it sends nothing to brokers. `serve-actions` serves the signed confirmation links.
+
+## Compatibility
+
+The dashboard reads and writes the data files used by f-ck_data_brokers. It shares the same file lock with that tool, so both can use the same data directory. It uses the pinned version of the upstream package listed in `pyproject.toml`.
+
+## Development
+
+```sh
+npm ci
+npm run build
+uv run ruff check           # lint Python
+uv run ruff format          # format Python (CI runs it with --check)
+uv run basedpyright         # strict type check
+uv run python -m unittest discover -s pytests
+npm run lint
+npm run format:check
+```
+
+`npm ci` also installs a pre-commit hook that lints, fixes and formats the staged files. It needs `uv` on your `PATH`.
+
+## License
+
+MIT. This is an independent companion project and is not affiliated with the upstream f-ck_data_brokers project. It depends on f-ck_data_brokers, which is MIT licensed; see [THIRD_PARTY_LICENSE](THIRD_PARTY_LICENSE).

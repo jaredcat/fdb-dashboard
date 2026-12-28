@@ -1,0 +1,412 @@
+"""HTTP: the static app, sign-in, and the /api handlers."""
+
+import base64
+import hashlib
+import hmac
+import ipaddress
+import json
+import mimetypes
+import os
+import re
+import secrets
+import signal
+import threading
+import time
+import urllib.parse
+from collections.abc import Callable
+from contextlib import AbstractContextManager
+from email.message import Message
+from http.cookies import SimpleCookie
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any, cast
+
+from fuck_data_brokers import errors
+
+from . import actions, config, core, demo, model, writes
+from .core import Unavailable
+
+SESSION_SECONDS = 7 * 86400
+CSP = (
+    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+    "connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; "
+    "form-action 'self'"
+)
+
+
+def hash_password(password: str, salt: str | None = None) -> str:
+    salt = salt or secrets.token_hex(16)
+    derived = hashlib.scrypt(password.encode(), salt=salt.encode(), n=16384, r=8, p=1, dklen=64)
+    return f"scrypt${salt}${derived.hex()}"
+
+
+def verify_password(password: str, stored: str) -> bool:
+    parts = stored.split("$")
+    if len(parts) != 3 or parts[0] != "scrypt":
+        return False
+    return hmac.compare_digest(hash_password(password, parts[1]), stored)
+
+
+class Auth:
+    mode: str
+    public: str
+    users: dict[str, str]
+    key: bytes
+    revoked: dict[str, float]
+    attempts: dict[str, list[float]]
+    dummy: str
+    header: str
+    trusted: list[ipaddress.IPv4Network | ipaddress.IPv6Network]
+
+    def __init__(self, people: dict[str, Any]) -> None:
+        self.mode = os.environ.get("FDB_DASHBOARD_AUTH", "password")
+        self.public = os.environ.get("FDB_DASHBOARD_URL", "").rstrip("/")
+        if self.mode == "password":
+            self.users = self._users()
+            self.key = secrets.token_bytes(32)
+            self.revoked = {}
+            self.attempts = {}
+            self.dummy = hash_password(secrets.token_hex(16))
+        elif self.mode == "proxy":
+            self.header = os.environ.get("FDB_DASHBOARD_PROXY_HEADER", "X-authentik-username")
+            raw = os.environ.get("FDB_DASHBOARD_TRUSTED_PROXIES", "")
+            self.trusted = [
+                ipaddress.ip_network(item.strip(), strict=False)
+                for item in raw.split(",")
+                if item.strip()
+            ]
+            if not self.trusted:
+                raise ValueError("Set FDB_DASHBOARD_TRUSTED_PROXIES for proxy login.")
+            for slug, person in people.items():
+                if "*" in person["users"]:
+                    raise ValueError(f"Proxy login needs explicit users for {slug}.")
+        else:
+            raise ValueError("FDB_DASHBOARD_AUTH must be password or proxy.")
+
+    def _users(self) -> dict[str, str]:
+        users: dict[str, str] = {}
+        path = os.environ.get("FDB_DASHBOARD_USERS_FILE")
+        if path:
+            users.update(json.loads(Path(path).read_text(encoding="utf-8")))
+        password = os.environ.get("FDB_DASHBOARD_PASSWORD")
+        secret = os.environ.get("FDB_DASHBOARD_PASSWORD_FILE")
+        if secret:
+            password = Path(secret).read_text(encoding="utf-8").rstrip("\r\n")
+        if password:
+            if len(password) < 12:
+                raise ValueError("The dashboard password must be at least 12 characters.")
+            name = os.environ.get("FDB_DASHBOARD_USERNAME", "admin")
+            users[name] = hash_password(password)
+        if not users:
+            raise ValueError(
+                "Set FDB_DASHBOARD_PASSWORD or FDB_DASHBOARD_USERS_FILE to enable login."
+            )
+        return users
+
+    def _sign(self, body: str) -> str:
+        return hmac.new(self.key, body.encode(), hashlib.sha256).hexdigest()
+
+    def cookie(self, user: str | None) -> str:
+        value = ""
+        age = 0
+        if user:
+            body = actions.encode(
+                json.dumps(
+                    {
+                        "user": user,
+                        "expires": int(time.time()) + SESSION_SECONDS,
+                        "id": secrets.token_hex(16),
+                    }
+                ).encode()
+            )
+            value, age = f"{body}.{self._sign(body)}", SESSION_SECONDS
+        secure = "; Secure" if self.public.startswith("https:") else ""
+        return f"fdb_session={value}; Path=/; HttpOnly; SameSite=Lax; Max-Age={age}{secure}"
+
+    def session(self, headers: Message) -> dict[str, Any] | None:
+        morsel = SimpleCookie(headers.get("Cookie", "")).get("fdb_session")
+        if not morsel:
+            return None
+        try:
+            body, signature = morsel.value.split(".")
+            if not hmac.compare_digest(signature.encode(), self._sign(body).encode()):
+                return None
+            data = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+        except (ValueError, TypeError):
+            return None
+        if (
+            data["expires"] <= time.time()
+            or data["id"] in self.revoked
+            or data["user"] not in self.users
+        ):
+            return None
+        return data
+
+    def user(self, address: str, headers: Message) -> str | None:
+        if self.mode == "password":
+            data = self.session(headers)
+            return data["user"] if data else None
+        ip = ipaddress.ip_address(address)
+        ip = getattr(ip, "ipv4_mapped", None) or ip
+        if not any(ip in network for network in self.trusted):
+            return None
+        values = headers.get_all(self.header) or []
+        return values[0].strip() or None if len(values) == 1 else None
+
+    def logout(self, headers: Message) -> None:
+        if self.mode == "password":
+            data = self.session(headers)
+            if data:
+                now = time.time()
+                self.revoked = {k: v for k, v in self.revoked.items() if v > now}
+                self.revoked[data["id"]] = data["expires"]
+
+    def login(self, address: str, body: dict[str, Any]) -> str:
+        now = time.time()
+        recent = [t for t in self.attempts.get(address, []) if t > now - 300]
+        if len(recent) >= 10:
+            raise Unavailable("Too many sign-in attempts. Try again in five minutes.", 429)
+        self.attempts[address] = [*recent, now]
+        user, password = body.get("username"), body.get("password")
+        if not isinstance(user, str) or not isinstance(password, str):
+            raise Unavailable("Incorrect username or password.", 401)
+        stored = self.users.get(user)
+        if not verify_password(password, stored or self.dummy) or not stored:
+            raise Unavailable("Incorrect username or password.", 401)
+        return user
+
+
+def allowed(person: dict[str, Any], user: str | None) -> bool:
+    return "*" in person["users"] or user in person["users"]
+
+
+def static_root() -> Path:
+    chosen = os.environ.get("FDB_DASHBOARD_STATIC")
+    if chosen:
+        return Path(chosen).resolve()
+    packaged = Path(__file__).parent / "static"
+    return packaged if packaged.exists() else packaged.parent.parent / "dist"
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, address: tuple[str, int], people: dict[str, Any] | None = None) -> None:
+        self.people = people or config.people()
+        self.auth = Auth(self.people)
+        self.static = static_root()
+        self.slots = threading.BoundedSemaphore(4)
+        super().__init__(address, Handler)
+
+    def person(self, slug: str) -> AbstractContextManager[None]:
+        return core.person(self.people[slug]["home"], shared=len(self.people) > 1)
+
+    def run_for(
+        self, slug: str, work: Callable[[], object], missing: Callable[[], object] | None = None
+    ) -> object:
+        if not Path(self.people[slug]["home"]).is_dir():
+            if missing is not None:
+                return missing()
+            raise Unavailable("This profile has not been set up.", 404)
+        if not self.slots.acquire(timeout=10):
+            raise Unavailable("The dashboard is busy. Try again in a moment.", 503)
+        try:
+            with self.person(slug):
+                return work()
+        finally:
+            self.slots.release()
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "fdb-dashboard"
+    sys_version = ""
+    timeout = 30
+
+    def log_message(self, format: str, *args: Any) -> None:
+        pass
+
+    def send(
+        self, status: int, body: Any, kind: str = "application/json", cookie: str | None = None
+    ) -> None:
+        if kind == "application/json":
+            body = json.dumps(body).encode()
+        self.send_response(status)
+        headers = {
+            "Content-Type": kind,
+            "Content-Length": str(len(body)),
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+            "X-Frame-Options": "DENY",
+            "Referrer-Policy": "no-referrer",
+            "X-Robots-Tag": "noindex, nofollow",
+            "Content-Security-Policy": CSP,
+        }
+        if cookie:
+            headers["Set-Cookie"] = cookie
+        for name, value in headers.items():
+            self.send_header(name, value)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def handle_any(self) -> None:
+        try:
+            self.route(urllib.parse.urlsplit(self.path).path)
+        except Unavailable as error:
+            self.send(error.status, {"error": str(error)})
+        except errors.Oops:
+            self.send(
+                503,
+                {"error": "The data broker tool is busy or unavailable. Try again in a moment."},
+            )
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except Exception as error:  # noqa: BLE001 - never leak details to the browser
+            print(f"Request failed: {type(error).__name__}", flush=True)
+            self.send(500, {"error": "The dashboard could not complete this operation."})
+
+    do_GET = do_HEAD = do_POST = handle_any  # noqa: N815 - names set by http.server
+
+    def do_other(self) -> None:
+        self.send(405, {"error": "Method not allowed."})
+
+    do_PUT = do_DELETE = do_PATCH = do_OPTIONS = do_other  # noqa: N815 - names set by http.server
+
+    def body(self) -> dict[str, Any]:
+        origin = self.headers.get("Origin")
+        public = cast("Server", self.server).auth.public
+        if origin:
+            if public:
+                parsed = urllib.parse.urlsplit(public)
+                same = origin == f"{parsed.scheme}://{parsed.netloc}"
+            else:
+                same = urllib.parse.urlsplit(origin).netloc == self.headers.get("Host")
+        else:
+            same = True
+        if (
+            self.headers.get("X-FDB-CSRF") != "1"
+            or not same
+            or self.headers.get("Sec-Fetch-Site") == "cross-site"
+        ):
+            raise Unavailable("The request could not be verified. Reload the page.", 403)
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+            if not 0 <= length <= 16384:
+                raise ValueError
+            data = json.loads(self.rfile.read(length) or b"{}")
+            if not isinstance(data, dict):
+                raise ValueError
+        except ValueError:
+            raise Unavailable("Invalid request.", 400) from None
+        return cast("dict[str, Any]", data)
+
+    def route(self, path: str) -> None:
+        server = cast("Server", self.server)
+        auth = server.auth
+        reading = self.command in ("GET", "HEAD")
+        if reading and path == "/health":
+            return self.send(200, {"ok": True})
+        if reading and not path.startswith("/api/"):
+            return self.static(path)
+        if self.command == "POST" and path == "/api/login" and auth.mode == "password":
+            user = auth.login(self.client_address[0], self.body())
+            return self.send(200, {"ok": True}, cookie=auth.cookie(user))
+        if self.command == "POST" and path == "/api/logout":
+            self.body()
+            auth.logout(self.headers)
+            cookie = auth.cookie(None) if auth.mode == "password" else None
+            return self.send(200, {"ok": True}, cookie=cookie)
+        user = auth.user(self.client_address[0], self.headers)
+        # The web app asks this before sign-in, to learn which sign-in to show.
+        if not user and not (reading and path == "/api/session"):
+            raise Unavailable("Sign in to continue.", 401)
+        if reading and path == "/api/session":
+            return self.send(
+                200,
+                {
+                    "user": user,
+                    "mode": auth.mode,
+                    "people": [
+                        {"slug": slug, "name": person["name"]}
+                        for slug, person in server.people.items()
+                        if user and allowed(person, user)
+                    ],
+                    "demo": demo.active(),
+                },
+            )
+        match = re.fullmatch(r"/api/people/([^/]+)(?:/(refresh|action|command|email/[^/]+))?", path)
+        if not match:
+            raise Unavailable("Not found.", 404)
+        slug, operation = match.group(1), match.group(2) or ""
+        if slug not in server.people or not allowed(server.people[slug], user):
+            raise Unavailable("This dashboard is not available.", 404)
+        if reading and not operation:
+            return self.send(200, server.run_for(slug, model.get, missing=model.empty))
+        if reading and operation.startswith("email/"):
+            key = urllib.parse.unquote(operation[6:])
+            return self.send(
+                200,
+                server.run_for(slug, lambda: actions.view_email({"action": "view", "key": key})),
+            )
+        if self.command == "POST" and operation in ("refresh", "action", "command"):
+            data = self.body()
+            work = {
+                "refresh": model.refresh,
+                "action": lambda: model.apply(data, cast("str", user)),
+                "command": lambda: writes.run(data),
+            }[operation]
+            return self.send(200, server.run_for(slug, work))
+        raise Unavailable("Not found.", 404)
+
+    def static(self, path: str) -> None:
+        root = cast("Server", self.server).static
+        if path.startswith("/assets/"):
+            file = (root / urllib.parse.unquote(path).lstrip("/")).resolve()
+            if not file.is_relative_to(root / "assets") or not file.is_file():
+                raise Unavailable("Not found.", 404)
+        else:
+            slug = path.strip("/")
+            if path != "/" and ("/" in slug or slug in config.RESERVED):
+                raise Unavailable("Not found.", 404)
+            file = root / "index.html"
+            if not file.is_file():
+                raise Unavailable("The web app has not been built.", 503)
+        kind = mimetypes.guess_type(file.name)[0] or "application/octet-stream"
+        self.send(200, file.read_bytes(), kind)
+
+
+def refresh_periodically(server: Server, seconds: int, stop: threading.Event) -> None:
+    while not stop.wait(seconds):
+        for slug, person in server.people.items():
+            if not (Path(person["home"]) / "state.json").exists():
+                continue
+            try:
+                server.run_for(slug, model.refresh)
+            except Exception as error:  # noqa: BLE001 - keep checking the others
+                status = getattr(error, "status", type(error).__name__)
+                print(f"Periodic mailbox check failed for {slug} ({status}).", flush=True)
+
+
+def serve(host: str | None = None, port: int | str | None = None) -> int:
+    host = host or os.environ.get("FDB_DASHBOARD_HOST", "127.0.0.1")
+    port = int(port or os.environ.get("FDB_DASHBOARD_PORT", "8081"))
+    server = Server((host, port))
+    stop = threading.Event()
+    seconds = int(os.environ.get("FDB_DASHBOARD_REFRESH_SECONDS", "1800"))
+    if seconds > 0:
+        threading.Thread(
+            target=refresh_periodically, args=(server, seconds, stop), daemon=True
+        ).start()
+
+    def shutdown(*_: object) -> None:
+        threading.Thread(target=server.shutdown, daemon=True).start()
+
+    signal.signal(signal.SIGTERM, shutdown)
+    signal.signal(signal.SIGINT, shutdown)
+    print(f"FDB Dashboard listening on {host}:{port}", flush=True)
+    try:
+        server.serve_forever()
+    finally:
+        stop.set()
+        server.server_close()
+    return 0

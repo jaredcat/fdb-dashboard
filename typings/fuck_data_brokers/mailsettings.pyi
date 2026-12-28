@@ -1,0 +1,3 @@
+from typing import Any
+
+def load(profile: dict[str, Any] | None = None) -> dict[str, Any]: ...
