@@ -9,10 +9,13 @@ import type {
   RequestItem,
   Session,
   Tab,
+  View,
 } from "../lib/types";
-import { tabs } from "../lib/types";
+import { tabs, views } from "../lib/types";
 import { api, ApiError } from "../lib/api";
 import { authErrors } from "../lib/search";
+import { Brokers } from "./brokers";
+import { CheckFormButton, FormHelp } from "./form-help";
 import { Modal } from "./modal";
 import { Outbox } from "./outbox";
 import { CopyButton, External, LinkedText, safe } from "./shared";
@@ -58,9 +61,11 @@ function domain(url: string) {
 export function App({
   slug,
   initialTab = "action",
+  view = "requests",
 }: Readonly<{
   slug: string;
   initialTab?: Tab;
+  view?: View;
 }>) {
   const navigate = useNavigate();
   const [session, setSession] = useState<Session | null>(null);
@@ -207,6 +212,8 @@ export function App({
           person={person}
           expired={load}
           initialTab={initialTab}
+          view={view}
+          demo={session.demo}
         />
       ) : (
         <main className="container">
@@ -255,8 +262,12 @@ export function App({
 }
 
 function ProviderLogin({ name }: Readonly<{ name: string }>) {
-  const { auth_error: error, tab } = useSearch({ strict: false });
-  const next = globalThis.location.pathname + (tab ? `?tab=${tab}` : "");
+  const { auth_error: error, tab, view } = useSearch({ strict: false });
+  const kept = new URLSearchParams({
+    ...(view && { view }),
+    ...(tab && { tab }),
+  }).toString();
+  const next = globalThis.location.pathname + (kept ? `?${kept}` : "");
   return (
     <main className="center">
       <div className="corner">
@@ -399,6 +410,7 @@ interface BoardControls {
   requests: Map<string, RequestItem>;
   tab: Tab;
   busy: string;
+  demo: boolean;
   expanded: Set<string>;
   isMatch: (reference: string, extra?: string) => boolean;
   perform: (action: Action, kind: string) => Promise<void>;
@@ -415,8 +427,18 @@ interface BoardControls {
 
 function renderActions(
   a: Action,
-  { busy, openEmail, perform, reviewOutbox, setConfirm }: BoardControls,
+  {
+    busy,
+    demo,
+    openEmail,
+    perform,
+    requests,
+    reviewOutbox,
+    setCommand,
+    setConfirm,
+  }: BoardControls,
 ) {
+  const request = requests.get(a.ref);
   if (a.dismissed)
     return (
       <div className="buttons">
@@ -450,6 +472,9 @@ function renderActions(
         <External className="button primary" href={a.form}>
           Open broker form ↗
         </External>
+      )}
+      {a.can_submit && request?.form_help && (
+        <CheckFormButton request={request} demo={demo} run={setCommand} />
       )}
       {a.key.startsWith("mail-") && (
         <button
@@ -494,6 +519,8 @@ function renderActions(
 }
 
 function actionBlock(a: Action, controls: BoardControls) {
+  const request = controls.requests.get(a.ref);
+  const help = a.can_submit && !a.dismissed ? request?.form_help : null;
   return (
     <div
       className={"task" + (a.dismissed ? " task-dismissed" : "")}
@@ -509,6 +536,7 @@ function actionBlock(a: Action, controls: BoardControls) {
           }
         />
       </p>
+      {request && help && <FormHelp request={request} help={help} />}
       {renderActions(a, controls)}
     </div>
   );
@@ -567,7 +595,22 @@ function details(r: RequestItem, controls: BoardControls) {
               </External>
             )}
           </div>
-          {r.form_note && <p className="muted">{r.form_note}</p>}
+          {r.form_help &&
+            !controls.data?.actions.some(
+              (a) => a.ref === r.ref && a.can_submit,
+            ) && (
+              <div className="task">
+                <FormHelp request={r} help={r.form_help} />
+                <CheckFormButton
+                  request={r}
+                  demo={controls.demo}
+                  run={controls.setCommand}
+                />
+              </div>
+            )}
+          {!r.form_help && r.form_note && (
+            <p className="muted">{r.form_note}</p>
+          )}
           {r.queued > 0 && (
             <div className="task">
               <p>
@@ -692,7 +735,7 @@ function requestRow(
                 "Not sent"
               )}
             </span>
-            {r.due_at && !["done", "no_record"].includes(r.status) && (
+            {!!r.due_at && !["done", "no_record"].includes(r.status) && (
               <span>Response due {<LocalDate value={r.due_at} />}</span>
             )}
             {r.messages.length > 0 && (
@@ -829,10 +872,14 @@ function Board({
   person,
   expired,
   initialTab,
+  view,
+  demo,
 }: Readonly<{
   person: Person;
   expired: () => Promise<void>;
   initialTab: Tab;
+  view: View;
+  demo: boolean;
 }>) {
   interface Confirm {
     action: Action;
@@ -853,6 +900,7 @@ function Board({
     null,
   );
   const [command, setCommand] = useState<Command | null>(null);
+  const [revision, setRevision] = useState(0);
   const sequence = useRef(0);
   const emailSequence = useRef(0);
 
@@ -902,6 +950,26 @@ function Board({
       replace: true,
     });
   }
+
+  function changeView(next: View) {
+    void navigate({
+      to: "/$person",
+      params: { person: person.slug },
+      search: next === "requests" ? { tab } : { view: next, tab },
+    });
+  }
+
+  function openRequest(reference: string) {
+    setSearch(reference);
+    setStatus("");
+    setExpanded(new Set([reference]));
+    changeTab("all");
+  }
+
+  const changed = useCallback(async () => {
+    await load();
+    setRevision((n) => n + 1);
+  }, [load]);
 
   async function perform(action: Action, kind: string) {
     setBusy(action.key);
@@ -996,6 +1064,7 @@ function Board({
     requests,
     tab,
     busy,
+    demo,
     expanded,
     isMatch,
     perform,
@@ -1139,69 +1208,96 @@ function Board({
       )}
       {data?.configured && (
         <>
-          <Tools run={setCommand} teachKinds={data.teach_kinds ?? []} />
-          <nav className="tabs" aria-label="Request views">
-            {tabs.map((t) => (
+          <nav className="views" aria-label="Dashboard views">
+            {views.map((v) => (
               <button
-                key={t.id}
-                className={tab === t.id ? "selected" : ""}
-                aria-current={tab === t.id ? "page" : undefined}
+                key={v.id}
+                className={view === v.id ? "selected" : ""}
+                aria-current={view === v.id ? "page" : undefined}
                 onClick={() => {
-                  changeTab(t.id);
+                  changeView(v.id);
                 }}
               >
-                {t.label}
-                <span className="count">{count(t.id)}</span>
+                {v.label}
               </button>
             ))}
           </nav>
-          <div className="filters">
-            <label className="search">
-              <span className="sr-only">Search requests</span>
-              <input
-                type="search"
-                placeholder={
-                  tab === "outbox"
-                    ? "Search waiting emails"
-                    : "Search brokers, references, or replies"
-                }
-                value={search}
-                onChange={(event) => {
-                  setSearch(event.target.value);
-                }}
-              />
-            </label>
-            {tab !== "outbox" && (
-              <label>
-                <span className="sr-only">Filter by status</span>
-                <select
-                  value={status}
-                  onChange={(event) => {
-                    setStatus(event.target.value);
-                  }}
-                >
-                  <option value="">All statuses</option>
-                  {statuses.map(([value, label]) => (
-                    <option key={value} value={value}>
-                      {label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            {(search || status) && (
-              <button
-                className="quiet"
-                onClick={() => {
-                  setSearch("");
-                  setStatus("");
-                }}
-              >
-                Clear filters
-              </button>
-            )}
-          </div>
-          <div className="list">{list}</div>
+          {view === "brokers" ? (
+            <Brokers
+              base={base}
+              revision={revision}
+              demo={demo}
+              run={setCommand}
+              expired={expired}
+              openRequest={openRequest}
+            />
+          ) : (
+            <>
+              <Tools run={setCommand} teachKinds={data.teach_kinds ?? []} />
+              <nav className="tabs" aria-label="Request views">
+                {tabs.map((t) => (
+                  <button
+                    key={t.id}
+                    className={tab === t.id ? "selected" : ""}
+                    aria-current={tab === t.id ? "page" : undefined}
+                    onClick={() => {
+                      changeTab(t.id);
+                    }}
+                  >
+                    {t.label}
+                    <span className="count">{count(t.id)}</span>
+                  </button>
+                ))}
+              </nav>
+              <div className="filters">
+                <label className="search">
+                  <span className="sr-only">Search requests</span>
+                  <input
+                    type="search"
+                    placeholder={
+                      tab === "outbox"
+                        ? "Search waiting emails"
+                        : "Search brokers, references, or replies"
+                    }
+                    value={search}
+                    onChange={(event) => {
+                      setSearch(event.target.value);
+                    }}
+                  />
+                </label>
+                {tab !== "outbox" && (
+                  <label>
+                    <span className="sr-only">Filter by status</span>
+                    <select
+                      value={status}
+                      onChange={(event) => {
+                        setStatus(event.target.value);
+                      }}
+                    >
+                      <option value="">All statuses</option>
+                      {statuses.map(([value, label]) => (
+                        <option key={value} value={value}>
+                          {label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                {(search || status) && (
+                  <button
+                    className="quiet"
+                    onClick={() => {
+                      setSearch("");
+                      setStatus("");
+                    }}
+                  >
+                    Clear filters
+                  </button>
+                )}
+              </div>
+              <div className="list">{list}</div>
+            </>
+          )}
         </>
       )}
 
@@ -1253,7 +1349,7 @@ function Board({
         <CommandDialog
           command={command}
           path={base + "/command"}
-          done={load}
+          done={changed}
           expired={expired}
           close={() => {
             setCommand(null);

@@ -10,6 +10,6 @@ export const Route = createFileRoute("/$person")({
 
 function PersonPage() {
   const { person } = Route.useParams();
-  const { tab = "action" } = Route.useSearch();
-  return <App key={person} slug={person} initialTab={tab} />;
+  const { tab = "action", view = "requests" } = Route.useSearch();
+  return <App key={person} slug={person} initialTab={tab} view={view} />;
 }

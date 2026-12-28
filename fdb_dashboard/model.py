@@ -19,7 +19,7 @@ from fuck_data_brokers import (
     tracker,
 )
 
-from . import actions, core, demo, digest, outbox
+from . import actions, brokers, core, demo, digest, outbox, results
 from .core import Unavailable
 
 REPLY_WORDS = {
@@ -234,6 +234,11 @@ def build(state: dict[str, Any], data: dict[str, Any]) -> dict[str, Any]:
             form = with_action[ref]["form"]
         own = [m for m in messages if m["ref"] == ref]
         mine = [item for item in queued if item["ref"] == ref]
+        filling = (
+            category not in ("dismissed", "completed")
+            and (ref in submittable or records.form_waiting(request))
+            and regions.allowed(state, request)
+        )
         requests.append(
             {
                 "ref": ref,
@@ -246,7 +251,8 @@ def build(state: dict[str, Any], data: dict[str, Any]) -> dict[str, Any]:
                 "due_at": request.get("due_at"),
                 "via": request.get("via") or "email",
                 "form": form,
-                "form_note": note,
+                "form_note": results.plain(note),
+                "form_help": brokers.form_help(state, request, withheld) if filling else None,
                 "subject": request.get("subject", ""),
                 "body": "" if withheld else request.get("body", ""),
                 "history": _history(state, request, messages),

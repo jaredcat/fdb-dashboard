@@ -1034,3 +1034,110 @@ dialog::backdrop {
 .field small {
   font-weight: 400;
 }
+.views {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  margin-bottom: 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.views button {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted);
+  min-height: 32px;
+  padding: 5px 14px;
+}
+.views button:hover:not(:disabled) {
+  background: var(--soft);
+  color: var(--text);
+}
+.views button.selected,
+.views button.selected:hover:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 650;
+}
+.policies,
+.platforms {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.platforms {
+  max-height: 480px;
+  overflow-y: auto;
+}
+.policies li + li,
+.platforms li + li {
+  border-top: 1px solid var(--border);
+}
+.policy {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 2px;
+  cursor: pointer;
+}
+.policy input {
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  margin: 3px 0 0;
+  accent-color: var(--accent);
+  box-shadow: none;
+}
+.policy > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.policy .muted {
+  font-size: 14px;
+}
+.platforms li {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 12px 2px;
+  overflow-wrap: anywhere;
+}
+.platforms p {
+  margin: 0;
+}
+.broker-count {
+  margin: 0 0 10px;
+  font-size: 14px;
+}
+.broker-guidance {
+  margin: 10px 0 0;
+  overflow-wrap: anywhere;
+}
+.broker-actions {
+  margin-top: 12px;
+}
+.request-heading .meta span {
+  overflow-wrap: anywhere;
+}
+.form-help {
+  margin-bottom: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+  font-size: 14px;
+}
+.copy-fields {
+  gap: 6px;
+}
+.copy-fields button {
+  min-height: 30px;
+  padding: 4px 10px;
+  font-size: 13px;
+}
+.field small {
+  overflow-wrap: anywhere;
+}

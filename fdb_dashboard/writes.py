@@ -8,7 +8,7 @@ from typing import Any, cast
 
 from fuck_data_brokers import commands, errors, replies, roster, storage, tracker
 
-from . import core, demo, outbox, results
+from . import brokers, core, demo, outbox, results
 from .core import Unavailable
 
 # name: {argument: (type, default)}; a default of None means required.
@@ -29,6 +29,15 @@ COMMANDS: dict[str, dict[str, tuple[type, Any]]] = {
     "outbox_leave": {"id": (str, None)},
     "their_ref": {"ref": (str, None), "number": (str, None)},
     "skip_broker": {"ref": (str, None), "undo": (bool, False)},
+    "broker_write": {
+        "key": (str, None),
+        "everything": (bool, False),
+        "accept_warning": (bool, False),
+    },
+    "broker_skip": {"key": (str, None), "undo": (bool, False)},
+    "broker_policy": {"policy": (str, None), "on": (bool, False)},
+    "refresh_brokers": {},
+    "checkform": {"ref": (str, None), "url": (str, "")},
     "noid": {"ref": (str, None)},
     "formproblem": {"ref": (str, None), "reason": (str, None)},
     "skip": {"text": (str, None), "undo": (bool, False)},
@@ -49,6 +58,9 @@ STRUCTURED: dict[str, Callable[[dict[str, Any], dict[str, Any]], dict[str, Any]]
     "noid": lambda s, a: results.noid(s, a["ref"]),
     "formproblem": lambda s, a: results.formproblem(s, a["ref"], a["reason"]),
     "more": lambda s, _: results.more(s),
+    "broker_write": lambda s, a: results.broker_write(s, a["key"], a["everything"]),
+    "refresh_brokers": lambda s, _: results.refresh_brokers(s),
+    "checkform": lambda s, a: results.checkform(s, a["ref"], a["url"]),
 }
 
 
@@ -73,7 +85,7 @@ def _arguments(name: str, given: object) -> dict[str, Any]:
         result[key] = value
     if "limit" in result and not 1 <= result["limit"] <= 100:
         raise Unavailable("The limit must be between 1 and 100.", 400)
-    if result.get("everything") and not result["match"].strip():
+    if name == "letters" and result["everything"] and not result["match"].strip():
         raise Unavailable("Name the platform to ask for everything, account included.", 400)
     if name == "reply" and len(result["text"]) > REPLY_LIMIT:
         raise Unavailable("The reply is too long. Paste up to 100,000 characters.", 400)
@@ -98,6 +110,10 @@ def _call(name: str, state: dict[str, Any], args: dict[str, Any]) -> object:
         broker = state["brokers"].get(request["broker"], {}).get("name", request["broker"])
         outbox.skip(state, request["broker"], args["undo"])
         print(("No longer skipping " if args["undo"] else "Skipping ") + broker + ".")
+    elif name == "broker_skip":
+        print(brokers.skip(state, args["key"], args["undo"]))
+    elif name == "broker_policy":
+        print(brokers.set_policy(state, args["policy"], args["on"]))
     elif name == "skip":
         commands.do_skip(state, args["text"], args["undo"])
     elif name == "add_broker":
@@ -119,13 +135,19 @@ def run(body: dict[str, Any]) -> dict[str, Any]:
         raise Unavailable("Confirm this action first.", 400)
     if demo.active() and (name == "send" or args.get("send")):
         raise Unavailable("The demo never sends email.", 400)
+    if demo.active() and name in ("refresh_brokers", "checkform"):
+        raise Unavailable("The demo never downloads the broker list or reads broker forms.", 400)
     output = io.StringIO()
     with core.person():
         state = storage.load()
         if not state.get("profile"):
             raise Unavailable("This profile has not been set up.", 404)
         if (
-            (name in ("letters", "send") or args.get("send"))
+            (
+                name in ("letters", "send")
+                or args.get("send")
+                or (name == "broker_write" and state["brokers"].get(args["key"], {}).get("email"))
+            )
             and not args.get("accept_warning")
             and tracker.needs_letters_warning(state)
         ):
@@ -149,7 +171,8 @@ def run(body: dict[str, Any]) -> dict[str, Any]:
                 else "No matching request was found. Choose the request this reply is about.",
                 "matches": choices,
             }
-        roster.keep_current(state)
+        if not demo.active():
+            roster.keep_current(state)
         found: dict[str, Any] = {}
 
         def work() -> object:

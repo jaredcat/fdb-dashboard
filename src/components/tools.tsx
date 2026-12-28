@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { api, ApiError } from "../lib/api";
 import type { RequestItem } from "../lib/types";
@@ -24,6 +24,7 @@ export interface Command {
   fields?: Field[];
   preset?: Record<string, unknown>;
   about?: string;
+  immediate?: boolean;
 }
 
 // Matches writes.REPLY_LIMIT on the server.
@@ -42,6 +43,29 @@ export const sendCommand: Command = {
   explain:
     "Sends real email from your mailbox to brokers. This cannot be undone.",
   fields: [limit(20)],
+};
+
+export const newBrokerCommand: Command = {
+  name: "add_broker",
+  label: "Add a broker",
+  explain: "Adds a company that is missing from the list.",
+  fields: [
+    { key: "name", label: "Name" },
+    { key: "email", label: "Privacy email", optional: true },
+    { key: "website", label: "Website", optional: true },
+  ],
+};
+
+export const fixCommand: Command = {
+  name: "fix",
+  label: "Correct a broker",
+  explain: "Corrects a broker's privacy address or request page for good.",
+  fields: [
+    { key: "text", label: "Broker name" },
+    { key: "email", label: "Privacy email", optional: true },
+    { key: "page", label: "Request page", optional: true },
+    { key: "undo", label: "Drop my correction", type: "check", value: false },
+  ],
 };
 
 const commands = (teachKinds: [string, string][]): Command[] => [
@@ -103,6 +127,7 @@ const commands = (teachKinds: [string, string][]): Command[] => [
     name: "more",
     label: "Other places to opt out",
     explain: "Shows further services that remove your details.",
+    immediate: true,
   },
   {
     name: "skip",
@@ -113,27 +138,8 @@ const commands = (teachKinds: [string, string][]): Command[] => [
       { key: "undo", label: "Stop skipping it", type: "check", value: false },
     ],
   },
-  {
-    name: "add_broker",
-    label: "Add a broker",
-    explain: "Adds a company that is missing from the list.",
-    fields: [
-      { key: "name", label: "Name" },
-      { key: "email", label: "Privacy email", optional: true },
-      { key: "website", label: "Website", optional: true },
-    ],
-  },
-  {
-    name: "fix",
-    label: "Correct a broker",
-    explain: "Corrects a broker's privacy address or request page for good.",
-    fields: [
-      { key: "text", label: "Broker name" },
-      { key: "email", label: "Privacy email", optional: true },
-      { key: "page", label: "Request page", optional: true },
-      { key: "undo", label: "Drop my correction", type: "check", value: false },
-    ],
-  },
+  newBrokerCommand,
+  fixCommand,
   {
     name: "teach",
     label: "Teach a reply phrase",
@@ -236,6 +242,28 @@ export function requestCommands(r: RequestItem): Command[] {
         },
   );
   return list.map((c) => ({ ...c, about }));
+}
+
+export function checkFormCommand(r: RequestItem): Command {
+  return {
+    name: "checkform",
+    label: "What will it ask?",
+    about: `${r.broker} · ${r.ref}`,
+    explain:
+      "Reads this broker's form and lists what it asks for. Nothing is filled in or sent.",
+    preset: { ref: r.ref },
+    fields: r.form_help?.alternate
+      ? [
+          {
+            key: "url",
+            label: "Check another page instead",
+            optional: true,
+            maxLength: 2000,
+            hint: "Leave empty to check the form on record. Checking another page hides your details for this request until you check the recorded form.",
+          },
+        ]
+      : [],
+  };
 }
 
 export function Tools({
@@ -343,6 +371,13 @@ export function CommandDialog({
       setBusy(false);
     }
   }
+
+  const started = useRef(false);
+  useEffect(() => {
+    if (!command.immediate || started.current) return;
+    started.current = true;
+    void submit(false);
+  });
 
   function input(field: Field) {
     const set = (value: unknown) => {
@@ -452,6 +487,23 @@ export function CommandDialog({
       <pre className={result.ok ? "output" : "output error"}>
         <LinkedText text={result.message} />
       </pre>
+    );
+  if (!finished && command.immediate)
+    finished = error ? (
+      <>
+        <p className="error" role="alert">
+          {error}
+        </p>
+        <button
+          onClick={() => {
+            void submit(false);
+          }}
+        >
+          Try again
+        </button>
+      </>
+    ) : (
+      <p role="status">Loading…</p>
     );
   return (
     <Modal

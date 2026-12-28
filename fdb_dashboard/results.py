@@ -9,13 +9,14 @@ from fuck_data_brokers import (
     person,
     records,
     regions,
+    registry,
     replies,
     roster,
     telecom,
     tracker,
 )
 
-from . import digest, mailbox, outbox
+from . import brokers, digest, mailbox, outbox
 
 State = dict[str, Any]
 
@@ -26,7 +27,7 @@ NO_MAILBOX = (
 )
 REGIONAL = (
     "Where you live, most brokers are written to only when you give their full name. "
-    "Other places to opt out lists the self-service steps."
+    "Brokers lists them, along with the self-service steps."
 )
 # Upstream's wording for its own command line, said in the dashboard's terms.
 WORDING: tuple[tuple[str, str], ...] = (
@@ -65,6 +66,27 @@ WORDING: tuple[tuple[str, str], ...] = (
     ),
     (r'Run "send" again for the rest', "Use Send queued mail again for the rest"),
     (r' See "list"\.', ""),
+    (
+        r'Close the form and run "noid" with its reference\.',
+        "Close the form and choose Form demands ID.",
+    ),
+    (
+        r'To decline the extra details, run "formproblem [^"]+"\.',
+        "To decline the extra details, choose Form problem.",
+    ),
+    (
+        r'If it also fails for you, run "formproblem [^"]+"\.',
+        "If it also fails for you, choose Form problem.",
+    ),
+    (
+        r'Run "checkform [^"]+" again before sharing details\.',
+        "Choose What will it ask? to check it again before sharing details.",
+    ),
+    (r' Run "send", or use your send page\.', " Find it in your Outbox."),
+    (
+        r"Give the corrected email address \(--email\), the corrected request page \(--page\), or both\.",
+        "Give the corrected email address, the corrected request page, or both.",
+    ),
 )
 
 
@@ -138,11 +160,13 @@ def _avoided(state: State, match: str, forms: bool) -> str:
     return "Platforms are excluded, so nothing was written for " + ", ".join(names[:5]) + "."
 
 
-def letters(state: State, limit: int, match: str, everything: bool) -> dict[str, Any]:
+def letters(
+    state: State, limit: int, match: str, everything: bool, keys: set[str] | None = None
+) -> dict[str, Any]:
     profile = person.need_profile(state)
     if not state["brokers"]:
         roster.load_brokers(state)
-    made = tracker.prepare(state, limit, match, everything=everything)
+    made = tracker.prepare(state, limit, match, everything=everything, keys=keys)
     notes = [
         f'{name} is a phone company. It is written to only once you add your number with telecom "{name}" in f-ck_data_brokers.'
         for name in telecom.not_yours(state, match)
@@ -194,12 +218,12 @@ def letters(state: State, limit: int, match: str, everything: bool) -> dict[str,
     )
 
 
-def forms(state: State, limit: int, match: str) -> dict[str, Any]:
+def forms(state: State, limit: int, match: str, keys: set[str] | None = None) -> dict[str, Any]:
     profile = person.need_profile(state)
     want = match.strip().lower()
     manual = (
         [row for row in regions.manual(profile["place"], match) if regions.exact(row, want)]
-        if want
+        if want and keys is None
         else []
     )
     if manual:
@@ -217,7 +241,11 @@ def forms(state: State, limit: int, match: str) -> dict[str, Any]:
                 )
             ],
         )
-    made = tracker.prepare_forms(state, limit, match)
+    made = (
+        tracker.prepare_forms(state, limit, match)
+        if keys is None
+        else tracker.prepare(state, limit, match, forms=True, keys=keys)
+    )
     waiting = records.forms_waiting(state)
     if not waiting:
         return _result(
@@ -430,4 +458,69 @@ def more(state: State) -> dict[str, Any]:
     return _result(
         "Other free ways to remove your details.",
         sections=[_section("Steps", [_item("", step) for step in steps])],
+    )
+
+
+def broker_write(state: State, key: str, everything: bool) -> dict[str, Any]:
+    broker = brokers.find(state, key)
+    name = str(broker["name"])
+    asked = {form: tracker.asked_keys(state, form) for form in (False, True)}
+    route = brokers.route(state, key, broker, asked)
+    if not route:
+        raise errors.Oops(
+            f"Nothing new can be written to {digest.clean(name)} now. It may already have a request, or its category may be turned off."
+        )
+    if route == "form":
+        return forms(state, 1, name, {key})
+    return letters(state, 1, name, everything and roster.is_app(key), {key})
+
+
+def refresh_brokers(state: State) -> dict[str, Any]:
+    done = roster.load_brokers(state)
+    notes = [f"{done['with_email']} of them take letters by email."]
+    if done["dropped"]:
+        notes.append(
+            f"{_count(done['dropped'], 'broker')} left the list. Earlier requests are kept."
+        )
+    if not regions.region(state["profile"]):
+        notes.append(registry.REGISTRY_CREDIT.replace("\n", " "))
+    return _result(
+        f"The list now has {_count(done['in_registry'], 'broker')}, {done['new']} of them new.",
+        notes=notes,
+    )
+
+
+REQUIRED = {"yes": "Required", "sometimes": "Sometimes required", "no": "Optional"}
+
+
+def checkform(state: State, ref: str, url: str) -> dict[str, Any]:
+    done = formcheck.form_check(state, ref, url.strip())
+    request = state["requests"][done["ref"]]
+    fields: list[dict[str, str]] = []
+    for field in done["fields"]:
+        asks = field["asks"]
+        what = (
+            "Your letter already gives this"
+            if asks in formcheck.LETTER_GIVES
+            else f"Asks for {asks}"
+            if asks
+            else ""
+        )
+        level = REQUIRED.get(field["required"], "")
+        fields.append(
+            _item(
+                digest.clean(field["label"] or field["type"]),
+                " · ".join(part for part in (level, what) if part),
+            )
+        )
+    notes: list[str] = []
+    if done["url"] != formcheck.request_form(state, request):
+        notes.append(
+            "This is not the form on record for this request, so your details stay hidden. Check the recorded form to bring them back."
+        )
+    page = _item(digest.clean(done["broker"]), "", done["url"], "Open page")
+    return _result(
+        done["meaning"],
+        notes=notes,
+        sections=[_section("Page checked", [page]), _section("Fields on the form", fields)],
     )

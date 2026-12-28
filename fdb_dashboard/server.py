@@ -24,7 +24,7 @@ from typing import Any, cast
 
 from fuck_data_brokers import errors
 
-from . import actions, config, core, demo, model, oidc, writes
+from . import actions, brokers, config, core, demo, model, oidc, writes
 from .core import Unavailable
 
 SESSION_SECONDS = 7 * 86400
@@ -407,7 +407,9 @@ class Handler(BaseHTTPRequestHandler):
                     "versions": server.versions if user else None,
                 },
             )
-        match = re.fullmatch(r"/api/people/([^/]+)(?:/(refresh|action|command|email/[^/]+))?", path)
+        match = re.fullmatch(
+            r"/api/people/([^/]+)(?:/(refresh|action|command|brokers|email/[^/]+))?", path
+        )
         if not match:
             raise Unavailable("Not found.", 404)
         slug, operation = match.group(1), match.group(2) or ""
@@ -415,6 +417,9 @@ class Handler(BaseHTTPRequestHandler):
             raise Unavailable("This dashboard is not available.", 404)
         if reading and not operation:
             return self.send(200, server.run_for(slug, model.get, missing=model.empty))
+        if reading and operation == "brokers":
+            query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(self.path).query))
+            return self.send(200, server.run_for(slug, lambda: brokers.get(query.get("q", ""))))
         if reading and operation.startswith("email/"):
             key = urllib.parse.unquote(operation[6:])
             return self.send(

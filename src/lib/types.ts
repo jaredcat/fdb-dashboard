@@ -37,6 +37,12 @@ export interface History {
   exact: boolean;
   message?: string;
 }
+export interface FormHelp {
+  guidance: string[];
+  source: string;
+  fields: { label: string; value: string }[];
+  alternate: boolean;
+}
 export interface RequestItem {
   ref: string;
   broker: string;
@@ -49,6 +55,7 @@ export interface RequestItem {
   via: string;
   form: string;
   form_note: string;
+  form_help: FormHelp | null;
   subject: string;
   body: string;
   history: History[];
@@ -93,6 +100,48 @@ export interface Dashboard {
   last_scan: number | null;
   updated: number;
 }
+export type Route = "" | "letter" | "form";
+export interface Broker {
+  key: string;
+  name: string;
+  match: string;
+  email: string;
+  website: string;
+  form: string;
+  source: string;
+  type: string;
+  registered: boolean;
+  status: string;
+  skipped: boolean;
+  fixed: boolean;
+  platform: boolean;
+  write: Route;
+  guidance: string;
+  requests: string[];
+}
+export interface Platform {
+  key: string;
+  name: string;
+  privacy: string;
+  download: string;
+  delete: string;
+  write: Route;
+}
+export interface Policy {
+  id: "business" | "registered" | "avoid_apps";
+  on: boolean;
+  count: number;
+  discarded: number;
+}
+export interface BrokerList {
+  total: number;
+  matching: number;
+  brokers: Broker[];
+  regional: boolean;
+  policies: Policy[];
+  platforms: Platform[];
+  self_service: { name: string; guidance: string; link: string }[];
+}
 export interface Email {
   title: string;
   details: [string, string][];
@@ -110,7 +159,8 @@ export const tabs: { id: Tab; label: string }[] = [
   { id: "dismissed", label: "Dismissed" },
   { id: "all", label: "All requests" },
 ];
-export type View = "requests";
+export type View = "requests" | "brokers";
 export const views: { id: View; label: string }[] = [
   { id: "requests", label: "Requests" },
+  { id: "brokers", label: "Brokers" },
 ];

@@ -82,6 +82,7 @@ def seed(root: str) -> dict[str, dict[str, Any]]:
                 "email": "" if status == "draft" else f"privacy@broker{number}.example.com",
                 "website": site,
                 "rights_url": site + "/privacy",
+                "source": "Demo registry" if number % 2 else "Demo report",
             }
             ref = f"req-{number:08x}"
             sent = None if status == "draft" else now - (i + 2) * 86400
@@ -128,6 +129,7 @@ def seed(root: str) -> dict[str, dict[str, Any]]:
                     "name": company,
                     "email": f"privacy@broker{number}.example.com",
                     "website": f"https://broker{number}.example.com",
+                    "source": "Demo registry" if number == 12 else "Demo report",
                 }
                 subject = f"Request to delete personal information [{ref}]"
                 log = [f"{_day((sent or now) - 86400)}  Request prepared."]
@@ -154,6 +156,28 @@ def seed(root: str) -> dict[str, dict[str, Any]]:
                     "log": log,
                     "sent_ids": [],
                     **({"reminded": now} if sent else {}),
+                }
+            for key, company, extra in (
+                ("demo-13", "Meadow Profiles", {"source": "Demo registry"}),
+                ("demo-14", "Quarry Finder", {"source": "Demo report", "email": ""}),
+                ("demo-15", "Beacon Leads", {"source": "Demo report", "business": True}),
+                (
+                    "app-demo",
+                    "Firefly Social",
+                    {
+                        "source": "Demo platform",
+                        "export_url": "https://app-demo.example.com/download",
+                        "delete_url": "https://app-demo.example.com/delete",
+                    },
+                ),
+            ):
+                site = f"https://{key}.example.com"
+                brokers[key] = {
+                    "name": company,
+                    "email": f"privacy@{key}.example.com",
+                    "website": site,
+                    "rights_url": site + "/privacy",
+                    **extra,
                 }
         with core.person(home, shared=True):
             state = storage.load()

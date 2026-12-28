@@ -4,9 +4,13 @@ A self-hosted dashboard for [f-ck_data_brokers](https://github.com/gary23w/f-ck_
 
 The dashboard uses the existing f-ck_data_brokers data directory. Its backend calls the upstream package directly, so requests, storage and mail behave as they do there.
 
-Checking mail never sends anything to a broker. Actions under **Tools** and on each request run upstream commands after you confirm them; **Send queued mail** and **Run routine** (with sending ticked) send real email. Results link to the **Outbox** or the waiting forms when there is something to review. **Paste a reply** under **Tools** finds the request a reply answers, or asks you to choose one.
+Checking mail never sends anything to a broker. Actions under **Tools** and on each request run upstream commands after you confirm them (**Other places to opt out** opens right away); **Send queued mail** and **Run routine** (with sending ticked) send real email. Results link to the **Outbox** or the waiting forms when there is something to review. **Paste a reply** under **Tools** finds the request a reply answers, or asks you to choose one.
 
 The **Outbox** tab lists letters and follow-ups waiting to go out. You can review each one, open it in your mail app or Gmail, copy it, mark it as sent, or leave it out. Each request's details show the recipient, subject, and the broker's own reference, and offer only the actions that apply to that request.
+
+The **Brokers** view searches the broker list, up to 100 results at a time. From there you can write a letter or prepare a form for one broker, skip or unskip it, correct its contact details, add a missing broker, or refresh the list. **Who gets letters** controls sellers of work contacts, registry-only sending, and platforms, and warns before a change discards unsent drafts. **Platforms** links to each platform's privacy, data download, and account deletion pages.
+
+Form tasks show upstream's guidance and copy buttons for the details you can paste. **What will it ask?** reads the broker's form, or another page you give, and lists its fields without filling anything in. If the check can't identify the recorded form, the copy buttons stay hidden until a later check succeeds.
 
 ## Try the demo
 

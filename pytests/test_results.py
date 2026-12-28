@@ -50,7 +50,7 @@ class Results(Base):
         self.assertIs(prepare.call_args.kwargs["everything"], True)
 
     def test_forms(self) -> None:
-        result = self.run_command("forms")
+        result = self.run_command("forms", match="Northstar Records")
         self.assertTrue(result["ok"], result)
         self.assertTrue(result["result"]["forms"])
         item = result["result"]["sections"][0]["items"][0]
