@@ -6,6 +6,7 @@ build/
 .tanstack/
 .env
 /data/
+/config/
 /people.json
 /users.json
 gmail-credentials.json
@@ -16,3 +17,4 @@ client_secret*.json
 __pycache__/
 *.pyc
 .ruff_cache/
+.vscode/
