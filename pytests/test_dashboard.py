@@ -10,6 +10,7 @@ import tempfile
 import threading
 import time
 import unittest
+from importlib.metadata import version
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -131,6 +132,14 @@ class Api(Base):
         sam = self.login("sam", "another-password-long")
         self.assertEqual(self.request("/api/people/sam", cookie=sam)[0], 200)
         self.assertEqual(self.request("/api/people/john/email/mail-00000003", cookie=sam)[0], 404)
+
+    def test_versions(self) -> None:
+        self.assertIsNone(self.request("/api/session")[1]["versions"])
+        session = self.request("/api/session", cookie=self.login())[1]
+        self.assertEqual(
+            session["versions"],
+            {"dashboard": version("fdb-dashboard"), "fdb": version("fuck-data-brokers")},
+        )
 
     def test_rate_limit(self) -> None:
         for _ in range(10):

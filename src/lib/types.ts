@@ -7,6 +7,7 @@ export interface Session {
   mode: string;
   people: Person[];
   demo: boolean;
+  versions: { dashboard: string; fdb: string } | null;
 }
 export interface Message {
   key: string;

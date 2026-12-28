@@ -18,6 +18,7 @@ from contextlib import AbstractContextManager
 from email.message import Message
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any, cast
 
@@ -180,6 +181,13 @@ def allowed(person: dict[str, Any], user: str | None) -> bool:
     return "*" in person["users"] or user in person["users"]
 
 
+def installed(package: str) -> str:
+    try:
+        return version(package)
+    except PackageNotFoundError:
+        return "unknown"
+
+
 def static_root() -> Path:
     chosen = os.environ.get("FDB_DASHBOARD_STATIC")
     if chosen:
@@ -195,6 +203,10 @@ class Server(ThreadingHTTPServer):
         self.people = people or config.people()
         self.auth = Auth(self.people)
         self.static = static_root()
+        self.versions = {
+            "dashboard": installed("fdb-dashboard"),
+            "fdb": installed("fuck-data-brokers"),
+        }
         self.slots = threading.BoundedSemaphore(4)
         super().__init__(address, Handler)
 
@@ -332,6 +344,7 @@ class Handler(BaseHTTPRequestHandler):
                         if user and allowed(person, user)
                     ],
                     "demo": demo.active(),
+                    "versions": server.versions if user else None,
                 },
             )
         match = re.fullmatch(r"/api/people/([^/]+)(?:/(refresh|action|command|email/[^/]+))?", path)

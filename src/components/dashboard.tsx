@@ -13,6 +13,7 @@ import type {
 import { tabs } from "../lib/types";
 import { api, ApiError } from "../lib/api";
 import { Modal } from "./modal";
+import { ThemeToggle } from "./theme-toggle";
 import { CommandDialog, requestCommands, Tools, type Command } from "./tools";
 
 function LocalDate({
@@ -218,6 +219,7 @@ export function App({
                 </select>
               </label>
             )}
+            <ThemeToggle />
             <span className="username">{session.user}</span>
             {session.mode === "password" && (
               <button
@@ -272,6 +274,25 @@ export function App({
           )}
         </main>
       )}
+      {session.versions && (
+        <footer className="footer">
+          <div className="footer-inner">
+            <span>
+              <External href="https://github.com/jaredcat/fdb-dashboard">
+                fdb-dashboard
+              </External>{" "}
+              {session.versions.dashboard}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>
+              <External href="https://github.com/gary23w/f-ck_data_brokers">
+                f-ck_data_brokers
+              </External>{" "}
+              {session.versions.fdb}
+            </span>
+          </div>
+        </footer>
+      )}
     </>
   );
 }
@@ -296,6 +317,9 @@ function Login({ done }: Readonly<{ done: () => Promise<void> }>) {
   }
   return (
     <main className="center">
+      <div className="corner">
+        <ThemeToggle />
+      </div>
       <form
         className="panel login"
         onSubmit={(event) => {
@@ -625,7 +649,7 @@ function requestRow(
   const { expanded, toggle } = controls;
   const isOpen = expanded.has(r.ref);
   return (
-    <article className="request" key={r.ref}>
+    <article className={"request status-" + r.status} key={r.ref}>
       <div className="request-main">
         <div className="request-heading">
           <div className="broker">
