@@ -167,7 +167,8 @@ class Fixes(Base):
         with mock.patch.object(tracker, "send_all", return_value=["req-00000004"]) as send_all:
             result = self.send()
         self.assertTrue(result["ok"], result)
-        self.assertIn("Sent: req-00000004", result["message"])
+        self.assertEqual(result["message"], "Sent 1 email.")
+        self.assertEqual(result["result"]["sections"][0]["items"][0]["title"], "Harbor Lookup")
         self.assertIs(send_all.call_args.kwargs["interactive"], False)
 
     def test_imap_refresh_and_view(self) -> None:

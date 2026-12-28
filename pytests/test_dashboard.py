@@ -202,6 +202,18 @@ class Api(Base):
             }
         )
         self.assertEqual((status, body["ok"]), (200, True), body)
+        long_reply = "We have received your request. " + "é" * 50_000
+        status, body = command(
+            {
+                "command": "reply",
+                "confirm": True,
+                "args": {"ref": "req-00000004", "text": long_reply},
+            }
+        )
+        self.assertEqual((status, body["ok"]), (200, True), body)
+        self.assertEqual(
+            self.request("/api/people/john/action", {"pad": long_reply}, admin)[0], 400
+        )
 
     def test_signed_link(self) -> None:
         admin = self.login()

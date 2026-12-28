@@ -28,6 +28,8 @@ from . import actions, config, core, demo, model, oidc, writes
 from .core import Unavailable
 
 SESSION_SECONDS = 7 * 86400
+# Room for a reply of writes.REPLY_LIMIT characters, encoded as JSON.
+COMMAND_BYTES = 512 * 1024
 CSP = (
     "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
     "connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; "
@@ -331,7 +333,7 @@ class Handler(BaseHTTPRequestHandler):
 
     do_PUT = do_DELETE = do_PATCH = do_OPTIONS = do_other  # noqa: N815 - names set by http.server
 
-    def body(self) -> dict[str, Any]:
+    def body(self, most: int = 16384) -> dict[str, Any]:
         origin = self.headers.get("Origin")
         public = cast("Server", self.server).auth.public
         if origin:
@@ -350,7 +352,7 @@ class Handler(BaseHTTPRequestHandler):
             raise Unavailable("The request could not be verified. Reload the page.", 403)
         try:
             length = int(self.headers.get("Content-Length") or 0)
-            if not 0 <= length <= 16384:
+            if not 0 <= length <= most:
                 raise ValueError
             data = json.loads(self.rfile.read(length) or b"{}")
             if not isinstance(data, dict):
@@ -420,7 +422,7 @@ class Handler(BaseHTTPRequestHandler):
                 server.run_for(slug, lambda: actions.view_email({"action": "view", "key": key})),
             )
         if self.command == "POST" and operation in ("refresh", "action", "command"):
-            data = self.body()
+            data = self.body(COMMAND_BYTES if operation == "command" else 16384)
             work = {
                 "refresh": model.refresh,
                 "action": lambda: model.apply(data, cast("str", user)),

@@ -3,6 +3,8 @@ import { useState } from "react";
 import { api, ApiError } from "../lib/api";
 import type { RequestItem } from "../lib/types";
 import { Modal } from "./modal";
+import { MatchPicker, ResultView, type Outcome } from "./result";
+import { LinkedText } from "./shared";
 
 interface Field {
   key: string;
@@ -12,6 +14,8 @@ interface Field {
   options?: [string, string][];
   optional?: boolean;
   maxLength?: number;
+  needs?: string;
+  hint?: string;
 }
 export interface Command {
   name: string;
@@ -21,6 +25,9 @@ export interface Command {
   preset?: Record<string, unknown>;
   about?: string;
 }
+
+// Matches writes.REPLY_LIMIT on the server.
+const REPLY_LIMIT = 100_000;
 
 const limit = (value: number): Field => ({
   key: "limit",
@@ -46,6 +53,14 @@ const commands = (teachKinds: [string, string][]): Command[] => [
     fields: [
       limit(20),
       { key: "match", label: "Only brokers matching", optional: true },
+      {
+        key: "everything",
+        label: "Ask for everything, account included",
+        type: "check",
+        value: false,
+        needs: "match",
+        hint: "For a platform you name above. It asks them to close your account and delete all of it.",
+      },
     ],
   },
   {
@@ -76,6 +91,13 @@ const commands = (teachKinds: [string, string][]): Command[] => [
         value: false,
       },
     ],
+  },
+  {
+    name: "reply",
+    label: "Paste a reply",
+    explain:
+      "Reads a broker's reply and finds the request it answers. Include the subject line if you can.",
+    fields: [{ key: "text", label: "The reply", type: "long" }],
   },
   {
     name: "more",
@@ -243,6 +265,27 @@ interface Result {
   ok: boolean;
   message: string;
   warning?: string;
+  result?: Outcome;
+  matches?: { ref: string; label: string }[];
+}
+
+function isBlank(value: unknown) {
+  return typeof value !== "string" || !value.trim();
+}
+
+function updated(
+  fields: Field[],
+  previous: Record<string, unknown>,
+  key: string,
+  value: unknown,
+) {
+  const next = { ...previous, [key]: value };
+  if (isBlank(value)) {
+    for (const other of fields) {
+      if (other.needs === key) next[other.key] = false;
+    }
+  }
+  return next;
 }
 
 export function CommandDialog({
@@ -251,12 +294,14 @@ export function CommandDialog({
   done,
   expired,
   close,
+  review,
 }: Readonly<{
   command: Command;
   path: string;
   done: () => Promise<void>;
   expired: () => Promise<void>;
   close: () => void;
+  review: (tab: "outbox" | "action") => void;
 }>) {
   const [values, setValues] = useState<Record<string, unknown>>(() => ({
     ...command.preset,
@@ -267,18 +312,26 @@ export function CommandDialog({
       ]),
     ),
   }));
+  const fields = command.fields ?? [];
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<Result | null>(null);
   const [error, setError] = useState("");
 
-  async function submit(isAccepted: boolean) {
+  async function submit(
+    isAccepted: boolean,
+    extra: Record<string, unknown> = {},
+  ) {
     setBusy(true);
     setError("");
     try {
       setResult(
         await api<Result>(path, {
           command: command.name,
-          args: isAccepted ? { ...values, accept_warning: true } : values,
+          args: {
+            ...values,
+            ...extra,
+            ...(isAccepted && { accept_warning: true }),
+          },
           confirm: true,
         }),
       );
@@ -293,7 +346,7 @@ export function CommandDialog({
 
   function input(field: Field) {
     const set = (value: unknown) => {
-      setValues((previous) => ({ ...previous, [field.key]: value }));
+      setValues((previous) => updated(fields, previous, field.key, value));
     };
     const value = values[field.key];
     if (field.type === "check")
@@ -301,6 +354,7 @@ export function CommandDialog({
         <input
           type="checkbox"
           checked={value === true}
+          disabled={!!field.needs && isBlank(values[field.needs])}
           onChange={(event) => {
             set(event.target.checked);
           }}
@@ -326,7 +380,7 @@ export function CommandDialog({
         <textarea
           required
           rows={8}
-          maxLength={8000}
+          maxLength={REPLY_LIMIT}
           value={String(value)}
           onChange={(event) => {
             set(event.target.value);
@@ -362,6 +416,43 @@ export function CommandDialog({
   let confirmText = "Confirm";
   if (busy) confirmText = "Working…";
   else if (warning) confirmText = "I understand, continue";
+  let finished = null;
+  if (result?.result)
+    finished = (
+      <ResultView
+        ok={result.ok}
+        message={result.message}
+        outcome={result.result}
+        reviewOutbox={() => {
+          review("outbox");
+        }}
+        reviewForms={() => {
+          review("action");
+        }}
+      />
+    );
+  else if (result?.matches)
+    finished = (
+      <MatchPicker
+        message={result.message}
+        matches={result.matches}
+        busy={busy}
+        error={error}
+        back={() => {
+          setResult(null);
+          setError("");
+        }}
+        choose={(reference) => {
+          void submit(false, { ref: reference });
+        }}
+      />
+    );
+  else if (result && !warning)
+    finished = (
+      <pre className={result.ok ? "output" : "output error"}>
+        <LinkedText text={result.message} />
+      </pre>
+    );
   return (
     <Modal
       title={command.label}
@@ -370,11 +461,7 @@ export function CommandDialog({
       }}
     >
       {command.about && <p className="muted">{command.about}</p>}
-      {result && !warning ? (
-        <pre className={result.ok ? "output" : "output error"}>
-          {result.message}
-        </pre>
-      ) : (
+      {finished ?? (
         <form
           onSubmit={(event) => {
             event.preventDefault();
@@ -386,6 +473,7 @@ export function CommandDialog({
             <label className="field" key={field.key}>
               <span>{field.label}</span>
               {input(field)}
+              {field.hint && <small className="muted">{field.hint}</small>}
             </label>
           ))}
           {warning && (

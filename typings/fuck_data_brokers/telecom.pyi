@@ -1,0 +1,3 @@
+from typing import Any
+
+def not_yours(state: dict[str, Any], want: str) -> list[str]: ...

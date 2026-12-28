@@ -1258,6 +1258,12 @@ function Board({
           close={() => {
             setCommand(null);
           }}
+          review={(next) => {
+            setCommand(null);
+            setSearch("");
+            setStatus("");
+            changeTab(next);
+          }}
         />
       )}
 
