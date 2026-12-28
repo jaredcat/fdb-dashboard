@@ -159,8 +159,36 @@ export const tabs: { id: Tab; label: string }[] = [
   { id: "dismissed", label: "Dismissed" },
   { id: "all", label: "All requests" },
 ];
-export type View = "requests" | "brokers";
+export type View = "requests" | "brokers" | "settings";
 export const views: { id: View; label: string }[] = [
   { id: "requests", label: "Requests" },
   { id: "brokers", label: "Brokers" },
+  { id: "settings", label: "Settings" },
 ];
+export interface Profile {
+  name: string;
+  email: string;
+  email2: string;
+  city: string;
+  region: string;
+  country: string;
+  place: string;
+  reply_only: boolean;
+}
+export interface Place {
+  id: string;
+  label: string;
+  group: string;
+}
+export interface ProfileSettings {
+  configured: boolean;
+  profile: Profile;
+  alias_domain: string;
+  email_locked: boolean;
+  places: Place[];
+}
+export interface ProfileSaved extends ProfileSettings {
+  message: string;
+  rewritten: number;
+  notes: string[];
+}

@@ -9,12 +9,14 @@ import type {
   RequestItem,
   Session,
   Tab,
+  ProfileSaved,
   View,
 } from "../lib/types";
 import { tabs, views } from "../lib/types";
 import { api, ApiError } from "../lib/api";
 import { authErrors } from "../lib/search";
 import { Brokers } from "./brokers";
+import { ProfileForm, ProfileNotice } from "./settings";
 import { CheckFormButton, FormHelp } from "./form-help";
 import { Modal } from "./modal";
 import { Outbox } from "./outbox";
@@ -901,6 +903,7 @@ function Board({
   );
   const [command, setCommand] = useState<Command | null>(null);
   const [revision, setRevision] = useState(0);
+  const [profileSaved, setProfileSaved] = useState<ProfileSaved | null>(null);
   const sequence = useRef(0);
   const emailSequence = useRef(0);
 
@@ -970,6 +973,13 @@ function Board({
     await load();
     setRevision((n) => n + 1);
   }, [load]);
+
+  async function saveProfile(result: ProfileSaved) {
+    setNotice("");
+    setProfileSaved(result);
+    await changed();
+    window.scrollTo({ top: 0 });
+  }
 
   async function perform(action: Action, kind: string) {
     setBusy(action.key);
@@ -1193,18 +1203,16 @@ function Board({
       ))}
 
       {!data && !error && <p role="status">Loading requests…</p>}
+      {profileSaved && (
+        <ProfileNotice
+          result={profileSaved}
+          close={() => {
+            setProfileSaved(null);
+          }}
+        />
+      )}
       {data && !data.configured && (
-        <div className="panel empty">
-          <h2>Profile not set up</h2>
-          <p>Set up this person in f-ck_data_brokers, then reload this page.</p>
-          <button
-            onClick={() => {
-              void load();
-            }}
-          >
-            Reload
-          </button>
-        </div>
+        <ProfileForm base={base} expired={expired} saved={saveProfile} />
       )}
       {data?.configured && (
         <>
@@ -1222,7 +1230,10 @@ function Board({
               </button>
             ))}
           </nav>
-          {view === "brokers" ? (
+          {view === "settings" && (
+            <ProfileForm base={base} expired={expired} saved={saveProfile} />
+          )}
+          {view === "brokers" && (
             <Brokers
               base={base}
               revision={revision}
@@ -1231,7 +1242,8 @@ function Board({
               expired={expired}
               openRequest={openRequest}
             />
-          ) : (
+          )}
+          {view === "requests" && (
             <>
               <Tools run={setCommand} teachKinds={data.teach_kinds ?? []} />
               <nav className="tabs" aria-label="Request views">

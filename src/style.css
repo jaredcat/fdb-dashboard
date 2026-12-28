@@ -1141,3 +1141,67 @@ dialog::backdrop {
 .field small {
   overflow-wrap: anywhere;
 }
+.profile {
+  max-width: 760px;
+}
+.profile > p {
+  margin: 6px 0 20px;
+}
+.profile fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.profile-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 14px;
+  align-items: start;
+}
+.profile-grid.three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.profile .policy {
+  padding: 4px 0 16px;
+}
+.profile input[readonly] {
+  background: var(--soft);
+  color: var(--muted);
+}
+.profile input,
+.profile select {
+  font-weight: 400;
+}
+.profile-actions {
+  margin-top: 6px;
+}
+.profile-notice {
+  align-items: flex-start;
+}
+.profile-notice button {
+  flex-shrink: 0;
+}
+.profile-notice p {
+  margin: 6px 0 0;
+}
+@media (max-width: 640px) {
+  .profile {
+    padding: 18px 15px;
+  }
+  .profile-grid,
+  .profile-grid.three {
+    grid-template-columns: 1fr;
+  }
+  .profile input:not([type="checkbox"]),
+  .profile select {
+    font-size: 16px;
+  }
+  .views {
+    display: flex;
+  }
+  .views button {
+    flex: 1;
+    justify-content: center;
+  }
+}

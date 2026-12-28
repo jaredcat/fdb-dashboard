@@ -1,6 +1,7 @@
 from typing import Any
 
 TIP: str
+CHECK: str
 
 def allowed(state: dict[str, Any], request: dict[str, Any]) -> bool: ...
 def exact(broker: dict[str, Any], want: str) -> bool: ...

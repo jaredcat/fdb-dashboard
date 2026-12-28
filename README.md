@@ -12,6 +12,8 @@ The **Brokers** view searches the broker list, up to 100 results at a time. From
 
 Form tasks show upstream's guidance and copy buttons for the details you can paste. **What will it ask?** reads the broker's form, or another page you give, and lists its fields without filling anything in. If the check can't identify the recorded form, the copy buttons stay hidden until a later check succeeds.
 
+A person without a profile sees a setup form. Saving it creates their data and loads the broker list. The **Settings** view edits those details later and rewrites unsent requests to match. The email address stays fixed while a mailbox is connected.
+
 ## Try the demo
 
 ```sh
@@ -25,7 +27,7 @@ Open `http://localhost:8081` and sign in as `admin` with `demo-password-only`. D
 
 ## Docker Compose
 
-1. Create a data directory for each person and set up f-ck_data_brokers in that directory. The container runs as user and group `1000`, so those directories must be owned by that user.
+1. Create a data directory for each person. You can set up f-ck_data_brokers there beforehand or fill in the profile in the dashboard. The container runs as user and group `1000`, so those directories must be owned by that user.
 2. Copy `people.example.json` to `people.json` and edit the names, paths, and allowed users.
 3. Create a `.env` file containing `FDB_DASHBOARD_PASSWORD` with at least 12 characters, or the [single sign-on](#single-sign-on-openid-connect) settings.
 4. Run `docker compose up -d --build`.

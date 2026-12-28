@@ -24,7 +24,7 @@ from typing import Any, cast
 
 from fuck_data_brokers import errors
 
-from . import actions, brokers, config, core, demo, model, oidc, writes
+from . import actions, brokers, config, core, demo, model, oidc, onboarding, writes
 from .core import Unavailable
 
 SESSION_SECONDS = 7 * 86400
@@ -253,17 +253,29 @@ class Server(ThreadingHTTPServer):
         return core.person(self.people[slug]["home"], shared=len(self.people) > 1)
 
     def run_for(
-        self, slug: str, work: Callable[[], object], missing: Callable[[], object] | None = None
+        self,
+        slug: str,
+        work: Callable[[], object],
+        missing: Callable[[], object] | None = None,
+        create: bool = False,
     ) -> object:
-        if not Path(self.people[slug]["home"]).is_dir():
+        absent = not Path(self.people[slug]["home"]).is_dir()
+        if absent and not create:
             if missing is not None:
                 return missing()
             raise Unavailable("This profile has not been set up.", 404)
         if not self.slots.acquire(timeout=10):
             raise Unavailable("The dashboard is busy. Try again in a moment.", 503)
         try:
+            # Entering a person's data creates a missing directory.
             with self.person(slug):
                 return work()
+        except OSError:
+            if absent and not Path(self.people[slug]["home"]).is_dir():
+                raise Unavailable(
+                    "The data directory for this person could not be created.", 500
+                ) from None
+            raise
         finally:
             self.slots.release()
 
@@ -408,7 +420,7 @@ class Handler(BaseHTTPRequestHandler):
                 },
             )
         match = re.fullmatch(
-            r"/api/people/([^/]+)(?:/(refresh|action|command|brokers|email/[^/]+))?", path
+            r"/api/people/([^/]+)(?:/(refresh|action|command|brokers|profile|email/[^/]+))?", path
         )
         if not match:
             raise Unavailable("Not found.", 404)
@@ -420,6 +432,18 @@ class Handler(BaseHTTPRequestHandler):
         if reading and operation == "brokers":
             query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(self.path).query))
             return self.send(200, server.run_for(slug, lambda: brokers.get(query.get("q", ""))))
+        if reading and operation == "profile":
+            return self.send(200, server.run_for(slug, onboarding.get, missing=onboarding.empty))
+        if self.command == "POST" and operation == "profile":
+            values = onboarding.check(self.body())
+            if not values["accept_policy"] and not Path(server.people[slug]["home"]).is_dir():
+                raise Unavailable("Accept the f-ck_data_brokers policy to continue.", 400)
+            return self.send(
+                200,
+                server.run_for(
+                    slug, lambda: onboarding.save(values), create=values["accept_policy"]
+                ),
+            )
         if reading and operation.startswith("email/"):
             key = urllib.parse.unquote(operation[6:])
             return self.send(
