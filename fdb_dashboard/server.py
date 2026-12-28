@@ -24,7 +24,7 @@ from typing import Any, cast
 
 from fuck_data_brokers import errors
 
-from . import actions, config, core, demo, model, writes
+from . import actions, config, core, demo, model, oidc, writes
 from .core import Unavailable
 
 SESSION_SECONDS = 7 * 86400
@@ -57,19 +57,30 @@ class Auth:
     attempts: dict[str, list[float]]
     dummy: str
     header: str
+    groups_header: str
     trusted: list[ipaddress.IPv4Network | ipaddress.IPv6Network]
+    oidc: oidc.Provider
+    id_tokens: dict[str, tuple[str, float]]
+    token_lock: threading.Lock
 
     def __init__(self, people: dict[str, Any]) -> None:
-        self.mode = os.environ.get("FDB_DASHBOARD_AUTH", "password")
+        self.mode = os.environ.get("FDB_DASHBOARD_AUTH") or "password"
         self.public = os.environ.get("FDB_DASHBOARD_URL", "").rstrip("/")
+        self.key = secrets.token_bytes(32)
+        self.revoked = {}
         if self.mode == "password":
             self.users = self._users()
-            self.key = secrets.token_bytes(32)
-            self.revoked = {}
             self.attempts = {}
             self.dummy = hash_password(secrets.token_hex(16))
+        elif self.mode == "oidc":
+            groups = {g for person in people.values() for g in person.get("groups", [])}
+            self.oidc = oidc.Provider(self.public, set(people), groups)
+            self.id_tokens = {}
+            self.token_lock = threading.Lock()
+            self._explicit(people, "OIDC")
         elif self.mode == "proxy":
-            self.header = os.environ.get("FDB_DASHBOARD_PROXY_HEADER", "X-authentik-username")
+            self.header = os.environ.get("FDB_DASHBOARD_PROXY_HEADER") or "X-authentik-username"
+            self.groups_header = os.environ.get("FDB_DASHBOARD_PROXY_GROUPS_HEADER", "")
             raw = os.environ.get("FDB_DASHBOARD_TRUSTED_PROXIES", "")
             self.trusted = [
                 ipaddress.ip_network(item.strip(), strict=False)
@@ -78,11 +89,14 @@ class Auth:
             ]
             if not self.trusted:
                 raise ValueError("Set FDB_DASHBOARD_TRUSTED_PROXIES for proxy login.")
-            for slug, person in people.items():
-                if "*" in person["users"]:
-                    raise ValueError(f"Proxy login needs explicit users for {slug}.")
+            self._explicit(people, "Proxy")
         else:
-            raise ValueError("FDB_DASHBOARD_AUTH must be password or proxy.")
+            raise ValueError("FDB_DASHBOARD_AUTH must be password, proxy or oidc.")
+
+    def _explicit(self, people: dict[str, Any], label: str) -> None:
+        for slug, person in people.items():
+            if "*" in person["users"] or not (person["users"] or person.get("groups")):
+                raise ValueError(f"{label} login needs explicit users or groups for {slug}.")
 
     def _users(self) -> dict[str, str]:
         users: dict[str, str] = {}
@@ -107,20 +121,24 @@ class Auth:
     def _sign(self, body: str) -> str:
         return hmac.new(self.key, body.encode(), hashlib.sha256).hexdigest()
 
-    def cookie(self, user: str | None) -> str:
+    def cookie(self, user: str | None, identity: oidc.Identity | None = None) -> str:
         value = ""
         age = 0
         if user:
-            body = actions.encode(
-                json.dumps(
-                    {
-                        "user": user,
-                        "expires": int(time.time()) + SESSION_SECONDS,
-                        "id": secrets.token_hex(16),
-                    }
-                ).encode()
-            )
-            value, age = f"{body}.{self._sign(body)}", SESSION_SECONDS
+            now = int(time.time())
+            age = self.oidc.session_seconds if identity else SESSION_SECONDS
+            data: dict[str, Any] = {
+                "user": user,
+                "expires": now + age,
+                "id": secrets.token_hex(16),
+            }
+            if identity:
+                data["groups"] = identity.groups
+                with self.token_lock:
+                    self.id_tokens = {k: v for k, v in self.id_tokens.items() if v[1] > now}
+                    self.id_tokens[data["id"]] = (identity.id_token, data["expires"])
+            body = actions.encode(json.dumps(data).encode())
+            value = f"{body}.{self._sign(body)}"
         secure = "; Secure" if self.public.startswith("https:") else ""
         return f"fdb_session={value}; Path=/; HttpOnly; SameSite=Lax; Max-Age={age}{secure}"
 
@@ -138,13 +156,24 @@ class Auth:
         if (
             data["expires"] <= time.time()
             or data["id"] in self.revoked
-            or data["user"] not in self.users
+            or (self.mode == "password" and data["user"] not in self.users)
         ):
             return None
         return data
 
+    def memberships(self, headers: Message) -> list[str]:
+        """Groups of the signed-in user; call only once user() has found one."""
+        if self.mode == "oidc":
+            data = self.session(headers)
+            return list(data.get("groups", [])) if data else []
+        if self.mode == "proxy" and self.groups_header:
+            values = headers.get_all(self.groups_header) or []
+            if len(values) == 1:
+                return [g.strip() for g in re.split(r"[,|]", values[0]) if g.strip()]
+        return []
+
     def user(self, address: str, headers: Message) -> str | None:
-        if self.mode == "password":
+        if self.mode in ("password", "oidc"):
             data = self.session(headers)
             return data["user"] if data else None
         ip = ipaddress.ip_address(address)
@@ -154,13 +183,19 @@ class Auth:
         values = headers.get_all(self.header) or []
         return values[0].strip() or None if len(values) == 1 else None
 
-    def logout(self, headers: Message) -> None:
-        if self.mode == "password":
+    def logout(self, headers: Message) -> str | None:
+        """End the session and return the provider's sign-out address, if any."""
+        if self.mode in ("password", "oidc"):
             data = self.session(headers)
             if data:
                 now = time.time()
                 self.revoked = {k: v for k, v in self.revoked.items() if v > now}
                 self.revoked[data["id"]] = data["expires"]
+                if self.mode == "oidc":
+                    with self.token_lock:
+                        token, _ = self.id_tokens.pop(data["id"], (None, 0))
+                    return self.oidc.logout_url(token)
+        return None
 
     def login(self, address: str, body: dict[str, Any]) -> str:
         now = time.time()
@@ -177,8 +212,10 @@ class Auth:
         return user
 
 
-def allowed(person: dict[str, Any], user: str | None) -> bool:
-    return "*" in person["users"] or user in person["users"]
+def allowed(person: dict[str, Any], user: str | None, groups: list[str] | None = None) -> bool:
+    if "*" in person["users"] or user in person["users"]:
+        return True
+    return bool(user and groups and set(groups).intersection(person.get("groups", [])))
 
 
 def installed(package: str) -> str:
@@ -237,8 +274,16 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args: Any) -> None:
         pass
 
+    def redirect(self, location: str, *cookies: str) -> None:
+        self.send(302, b"", "text/plain", list(cookies), location)
+
     def send(
-        self, status: int, body: Any, kind: str = "application/json", cookie: str | None = None
+        self,
+        status: int,
+        body: Any,
+        kind: str = "application/json",
+        cookie: str | list[str] | None = None,
+        location: str | None = None,
     ) -> None:
         if kind == "application/json":
             body = json.dumps(body).encode()
@@ -253,10 +298,12 @@ class Handler(BaseHTTPRequestHandler):
             "X-Robots-Tag": "noindex, nofollow",
             "Content-Security-Policy": CSP,
         }
-        if cookie:
-            headers["Set-Cookie"] = cookie
+        if location:
+            headers["Location"] = location
         for name, value in headers.items():
             self.send_header(name, value)
+        for value in [cookie] if isinstance(cookie, str) else cookie or []:
+            self.send_header("Set-Cookie", value)
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)
@@ -323,12 +370,22 @@ class Handler(BaseHTTPRequestHandler):
         if self.command == "POST" and path == "/api/login" and auth.mode == "password":
             user = auth.login(self.client_address[0], self.body())
             return self.send(200, {"ok": True}, cookie=auth.cookie(user))
+        if (
+            self.command == "GET"
+            and auth.mode == "oidc"
+            and path in ("/api/oidc/login", "/api/oidc/callback")
+        ):
+            return self.oidc(auth, path)
         if self.command == "POST" and path == "/api/logout":
             self.body()
-            auth.logout(self.headers)
-            cookie = auth.cookie(None) if auth.mode == "password" else None
-            return self.send(200, {"ok": True}, cookie=cookie)
+            target = auth.logout(self.headers)
+            cookie = auth.cookie(None) if auth.mode in ("password", "oidc") else None
+            result: dict[str, Any] = {"ok": True}
+            if target:
+                result["redirect"] = target
+            return self.send(200, result, cookie=cookie)
         user = auth.user(self.client_address[0], self.headers)
+        groups = auth.memberships(self.headers) if user else []
         # The web app asks this before sign-in, to learn which sign-in to show.
         if not user and not (reading and path == "/api/session"):
             raise Unavailable("Sign in to continue.", 401)
@@ -338,10 +395,11 @@ class Handler(BaseHTTPRequestHandler):
                 {
                     "user": user,
                     "mode": auth.mode,
+                    "provider": auth.oidc.name if auth.mode == "oidc" else None,
                     "people": [
                         {"slug": slug, "name": person["name"]}
                         for slug, person in server.people.items()
-                        if user and allowed(person, user)
+                        if user and allowed(person, user, groups)
                     ],
                     "demo": demo.active(),
                     "versions": server.versions if user else None,
@@ -351,7 +409,7 @@ class Handler(BaseHTTPRequestHandler):
         if not match:
             raise Unavailable("Not found.", 404)
         slug, operation = match.group(1), match.group(2) or ""
-        if slug not in server.people or not allowed(server.people[slug], user):
+        if slug not in server.people or not allowed(server.people[slug], user, groups):
             raise Unavailable("This dashboard is not available.", 404)
         if reading and not operation:
             return self.send(200, server.run_for(slug, model.get, missing=model.empty))
@@ -370,6 +428,33 @@ class Handler(BaseHTTPRequestHandler):
             }[operation]
             return self.send(200, server.run_for(slug, work))
         raise Unavailable("Not found.", 404)
+
+    def oidc(self, auth: Auth, path: str) -> None:
+        provider = auth.oidc
+        pairs = urllib.parse.parse_qsl(urllib.parse.urlsplit(self.path).query)
+        query = dict(pairs)
+        if path == "/api/oidc/login":
+            back = provider.back(query.get("next", "/"))
+            try:
+                url, cookie = provider.start(back)
+            except oidc.SignInError as error:
+                return self.sign_in_failed(back, error)
+            return self.redirect(url, cookie)
+        flow = provider.flow(self.headers)
+        try:
+            if len(query) != len(pairs):
+                raise oidc.SignInError("failed", "repeated callback parameters")
+            identity = provider.finish(query, flow)
+        except oidc.SignInError as error:
+            back = flow["back"] if flow else "/"
+            return self.sign_in_failed(back, error, provider.flow_cookie())
+        session = auth.cookie(identity.user, identity)
+        return self.redirect(identity.back, session, provider.flow_cookie())
+
+    def sign_in_failed(self, back: str, error: oidc.SignInError, *cookies: str) -> None:
+        print(f"OIDC sign-in failed: {error}", flush=True)
+        joiner = "&" if "?" in back else "?"
+        self.redirect(f"{back}{joiner}auth_error={error.code}", *cookies)
 
     def static(self, path: str) -> None:
         root = cast("Server", self.server).static

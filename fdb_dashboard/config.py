@@ -38,12 +38,22 @@ def people() -> dict[str, dict[str, Any]]:
         if resolved in homes:
             raise ValueError("Each person must have a separate data directory.")
         homes.add(resolved)
-        users = entry.get("users", ["*"])
+        groups = entry.get("groups", [])
+        if not isinstance(groups, list) or not all(
+            isinstance(g, str) for g in cast("list[object]", groups)
+        ):
+            raise ValueError(f"groups must be a list of group names for {slug}.")
+        users = entry.get("users", [] if "groups" in entry else ["*"])
         if not isinstance(users, list) or not all(
             isinstance(u, str) for u in cast("list[object]", users)
         ):
             raise ValueError(f"users must be a list of usernames for {slug}.")
-        result[slug] = {"home": home, "name": entry.get("name") or slug, "users": users}
+        result[slug] = {
+            "home": home,
+            "name": entry.get("name") or slug,
+            "users": users,
+            "groups": groups,
+        }
     return result
 
 

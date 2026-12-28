@@ -21,7 +21,7 @@ Open `http://localhost:8081` and sign in as `admin` with `demo-password-only`. D
 
 1. Create a data directory for each person and set up f-ck_data_brokers in that directory. The container runs as user and group `1000`, so those directories must be owned by that user.
 2. Copy `people.example.json` to `people.json` and edit the names, paths, and allowed users.
-3. Create a `.env` file containing `FDB_DASHBOARD_PASSWORD` with at least 12 characters.
+3. Create a `.env` file containing `FDB_DASHBOARD_PASSWORD` with at least 12 characters, or the [single sign-on](#single-sign-on-openid-connect) settings.
 4. Run `docker compose up -d --build`.
 
 For example:
@@ -74,6 +74,49 @@ To support multiple login accounts, run `fdb-dashboard hash-password` for each a
 
 Set `FDB_DASHBOARD_USERS_FILE` to that file. The `users` list for each person controls who can access that person's dashboard. `["*"]` allows every authenticated user in password mode.
 
+### Single sign-on (OpenID Connect)
+
+The dashboard can sign people in through any OpenID Connect provider, including authentik, Keycloak, Authelia, Pocket ID, Zitadel and Kanidm. Register a client with your provider using this redirect URI:
+
+```text
+https://dashboard.example.com/api/oidc/callback
+```
+
+Then set:
+
+```sh
+FDB_DASHBOARD_AUTH=oidc
+FDB_DASHBOARD_URL=https://dashboard.example.com
+FDB_DASHBOARD_OIDC_ISSUER=https://auth.example.com/application/o/fdb-dashboard/
+FDB_DASHBOARD_OIDC_CLIENT_ID=fdb-dashboard
+FDB_DASHBOARD_OIDC_CLIENT_SECRET=replace-with-the-client-secret
+FDB_DASHBOARD_OIDC_NAME=authentik
+```
+
+The dashboard finds the provider's endpoints from the issuer. Both the browser and the dashboard server must be able to reach the issuer at that address. Leave out the client secret to use a public client with PKCE. If your provider allows post-logout redirect URIs, add `https://dashboard.example.com/`.
+
+Give each person explicit `users`, `groups`, or both. A signed-in user can open a dashboard when their username is in `users` or one of their groups is in `groups`. `["*"]` is not accepted in this mode.
+
+```json
+{
+  "john": {
+    "name": "John",
+    "home": "/data/john",
+    "users": ["john"],
+    "groups": ["fdb-admins"]
+  }
+}
+```
+
+Usernames come from the `preferred_username` claim and groups from the `groups` claim. Sessions last 12 hours, so changes at the provider take effect at the next sign-in. Signing out also signs out of the provider when it supports that. Failed sign-ins are logged by the dashboard server.
+
+- **authentik:** Create an application with an OAuth2/OpenID provider. Use the OpenID Configuration Issuer, `https://auth.example.com/application/o/<slug>/`. Groups are included with the default `profile` scope.
+- **Keycloak:** Create an OpenID Connect client with client authentication on and the standard flow enabled. The issuer is `https://auth.example.com/realms/<realm>`. For groups, open the client's dedicated scope and add a **Group Membership** mapper with the token claim name `groups` and **Full group path** off.
+- **Authelia:** Add a client under `identity_providers.oidc.clients` with the `openid`, `profile`, `email` and `groups` scopes and the `authorization_code` grant. The issuer is Authelia's address, such as `https://auth.example.com`.
+- **Pocket ID:** Create an OIDC client. The issuer is Pocket ID's address, such as `https://id.example.com`.
+
+### Authenticating reverse proxy
+
 For an authenticating reverse proxy, set:
 
 ```sh
@@ -82,33 +125,50 @@ FDB_DASHBOARD_PROXY_HEADER=X-authentik-username
 FDB_DASHBOARD_TRUSTED_PROXIES=192.0.2.10/32
 ```
 
-The proxy must remove incoming identity headers and set the header itself after authentication. Only the listed proxy addresses are trusted. Every person must have an explicit `users` list in proxy mode.
+The proxy must remove incoming identity headers and set the header itself after authentication. Only the listed proxy addresses are trusted. Every person must have explicit `users` or `groups` in proxy mode. To use groups, set `FDB_DASHBOARD_PROXY_GROUPS_HEADER`; the same protection applies to that header.
+
+| Proxy           | User header            | Groups header        |
+| --------------- | ---------------------- | -------------------- |
+| authentik       | `X-authentik-username` | `X-authentik-groups` |
+| Authelia        | `Remote-User`          | `Remote-Groups`      |
+| oauth2-proxy    | `X-Forwarded-User`     | `X-Forwarded-Groups` |
+| Tailscale Serve | `Tailscale-User-Login` | none                 |
 
 ## Configuration
 
-| Variable                        | Default                | Purpose                                                            |
-| ------------------------------- | ---------------------- | ------------------------------------------------------------------ |
-| `FDB_DASHBOARD_CONFIG`          | unset                  | Path to the people configuration file                              |
-| `FDB_DASHBOARD_PEOPLE`          | unset                  | People configuration as inline JSON                                |
-| `FDB_HOME`                      | `~/.fuck_data_brokers` | Data directory when no people configuration is provided            |
-| `FDB_DASHBOARD_URL`             | unset                  | Public base URL; enables short digest emails with a dashboard link |
-| `FDB_DASHBOARD_AUTH`            | `password`             | `password` or `proxy`                                              |
-| `FDB_DASHBOARD_USERNAME`        | `admin`                | Username for the single-password login                             |
-| `FDB_DASHBOARD_PASSWORD`        | unset                  | Login password; `FDB_DASHBOARD_PASSWORD_FILE` can point to a file  |
-| `FDB_DASHBOARD_USERS_FILE`      | unset                  | JSON file containing usernames and password hashes                 |
-| `FDB_DASHBOARD_PROXY_HEADER`    | `X-authentik-username` | Identity header supplied by the trusted proxy                      |
-| `FDB_DASHBOARD_TRUSTED_PROXIES` | unset                  | Comma-separated trusted proxy IP addresses or networks             |
-| `FDB_DASHBOARD_REFRESH_SECONDS` | `1800`                 | Interval between mailbox checks; `0` disables periodic checks      |
-| `FDB_DASHBOARD_HOST`            | `127.0.0.1`            | Listening address; the container uses `0.0.0.0`                    |
-| `FDB_DASHBOARD_PORT`            | `8081`                 | Listening port                                                     |
-| `FDB_DASHBOARD_STATIC`          | `dist`                 | Directory holding the built web app                                |
-| `FDB_SCHEDULED_SEND`            | `false`                | Set when another job sends queued mail; changes digest wording     |
-| `FDB_CLI`                       | built in               | Command name shown in digest instructions                          |
-| `PROMPT_TOKEN`                  | unset                  | Secret that signs digest confirmation links                        |
-| `PROMPT_PUBLIC_URL`             | unset                  | Public address of those links; both are needed to add links        |
-| `NTFY_URL`                      | unset                  | ntfy server told when a scheduled digest cannot be sent            |
-| `NTFY_TOPIC`                    | unset                  | ntfy topic                                                         |
-| `NTFY_TOKEN`                    | unset                  | ntfy access token; all three are needed                            |
+| Variable                             | Default                | Purpose                                                                    |
+| ------------------------------------ | ---------------------- | -------------------------------------------------------------------------- |
+| `FDB_DASHBOARD_CONFIG`               | unset                  | Path to the people configuration file                                      |
+| `FDB_DASHBOARD_PEOPLE`               | unset                  | People configuration as inline JSON                                        |
+| `FDB_HOME`                           | `~/.fuck_data_brokers` | Data directory when no people configuration is provided                    |
+| `FDB_DASHBOARD_URL`                  | unset                  | Public base URL; enables short digest emails with a dashboard link         |
+| `FDB_DASHBOARD_AUTH`                 | `password`             | `password`, `oidc` or `proxy`                                              |
+| `FDB_DASHBOARD_USERNAME`             | `admin`                | Username for the single-password login                                     |
+| `FDB_DASHBOARD_PASSWORD`             | unset                  | Login password; `FDB_DASHBOARD_PASSWORD_FILE` can point to a file          |
+| `FDB_DASHBOARD_USERS_FILE`           | unset                  | JSON file containing usernames and password hashes                         |
+| `FDB_DASHBOARD_OIDC_ISSUER`          | unset                  | Provider issuer URL                                                        |
+| `FDB_DASHBOARD_OIDC_CLIENT_ID`       | unset                  | Client ID registered with the provider                                     |
+| `FDB_DASHBOARD_OIDC_CLIENT_SECRET`   | unset                  | Client secret; `FDB_DASHBOARD_OIDC_CLIENT_SECRET_FILE` can point to a file |
+| `FDB_DASHBOARD_OIDC_NAME`            | `single sign-on`       | Provider name on the sign-in button                                        |
+| `FDB_DASHBOARD_OIDC_USERNAME_CLAIM`  | `preferred_username`   | Claim matched against `users`; `email` must be verified                    |
+| `FDB_DASHBOARD_OIDC_GROUPS_CLAIM`    | `groups`               | Claim matched against `groups`                                             |
+| `FDB_DASHBOARD_OIDC_SCOPES`          | `openid profile email` | Requested scopes; `groups` is added when needed and offered                |
+| `FDB_DASHBOARD_OIDC_SESSION_SECONDS` | `43200`                | Length of an OIDC session                                                  |
+| `FDB_DASHBOARD_OIDC_ALLOW_HTTP`      | `false`                | Allow plain HTTP beyond localhost                                          |
+| `FDB_DASHBOARD_PROXY_HEADER`         | `X-authentik-username` | Identity header supplied by the trusted proxy                              |
+| `FDB_DASHBOARD_PROXY_GROUPS_HEADER`  | unset                  | Comma- or pipe-separated groups supplied by the trusted proxy              |
+| `FDB_DASHBOARD_TRUSTED_PROXIES`      | unset                  | Comma-separated trusted proxy IP addresses or networks                     |
+| `FDB_DASHBOARD_REFRESH_SECONDS`      | `1800`                 | Interval between mailbox checks; `0` disables periodic checks              |
+| `FDB_DASHBOARD_HOST`                 | `127.0.0.1`            | Listening address; the container uses `0.0.0.0`                            |
+| `FDB_DASHBOARD_PORT`                 | `8081`                 | Listening port                                                             |
+| `FDB_DASHBOARD_STATIC`               | `dist`                 | Directory holding the built web app                                        |
+| `FDB_SCHEDULED_SEND`                 | `false`                | Set when another job sends queued mail; changes digest wording             |
+| `FDB_CLI`                            | built in               | Command name shown in digest instructions                                  |
+| `PROMPT_TOKEN`                       | unset                  | Secret that signs digest confirmation links                                |
+| `PROMPT_PUBLIC_URL`                  | unset                  | Public address of those links; both are needed to add links                |
+| `NTFY_URL`                           | unset                  | ntfy server told when a scheduled digest cannot be sent                    |
+| `NTFY_TOPIC`                         | unset                  | ntfy topic                                                                 |
+| `NTFY_TOKEN`                         | unset                  | ntfy access token; all three are needed                                    |
 
 The dashboard uses the upstream tool's credential storage. It also supports a `gmail-credentials.json` file in a person's data directory for container deployments that store Gmail credentials there.
 

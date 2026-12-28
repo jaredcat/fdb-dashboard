@@ -5,6 +5,7 @@ export interface Person {
 export interface Session {
   user: string | null;
   mode: string;
+  provider: string | null;
   people: Person[];
   demo: boolean;
   versions: { dashboard: string; fdb: string } | null;

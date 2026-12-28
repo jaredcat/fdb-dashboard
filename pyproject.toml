@@ -1,6 +1,6 @@
 [project]
 name = "fdb-dashboard"
-version = "0.1.1"
+version = "0.2.0"
 description = "Web dashboard for fuck_data_brokers"
 readme = "README.md"
 license = "MIT"
@@ -9,6 +9,7 @@ requires-python = ">=3.11"
 # shares state.json with scheduled runs of the same release.
 dependencies = [
     "fuck-data-brokers==1.0.0.post202612271848",
+    "pyjwt[crypto]>=2.15.1",
 ]
 
 [project.scripts]

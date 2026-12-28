@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 
 import type {
   Action,
@@ -12,6 +12,7 @@ import type {
 } from "../lib/types";
 import { tabs } from "../lib/types";
 import { api, ApiError } from "../lib/api";
+import { authErrors } from "../lib/search";
 import { Modal } from "./modal";
 import { ThemeToggle } from "./theme-toggle";
 import { CommandDialog, requestCommands, Tools, type Command } from "./tools";
@@ -173,6 +174,8 @@ export function App({
           </div>
         </main>
       );
+    if (session.mode === "oidc")
+      return <ProviderLogin name={session.provider ?? "single sign-on"} />;
     return <Login done={load} />;
   }
 
@@ -180,7 +183,12 @@ export function App({
 
   async function logout() {
     try {
-      await api("/api/logout", {});
+      const result = await api<{ redirect?: string }>("/api/logout", {});
+      const target = result.redirect ? safe(result.redirect) : "";
+      if (target) {
+        globalThis.location.assign(target);
+        return;
+      }
       await load();
     } catch (error_) {
       setError((error_ as Error).message);
@@ -221,7 +229,7 @@ export function App({
             )}
             <ThemeToggle />
             <span className="username">{session.user}</span>
-            {session.mode === "password" && (
+            {session.mode !== "proxy" && (
               <button
                 className="quiet"
                 onClick={() => {
@@ -294,6 +302,33 @@ export function App({
         </footer>
       )}
     </>
+  );
+}
+
+function ProviderLogin({ name }: Readonly<{ name: string }>) {
+  const { auth_error: error, tab } = useSearch({ strict: false });
+  const next = globalThis.location.pathname + (tab ? `?tab=${tab}` : "");
+  return (
+    <main className="center">
+      <div className="corner">
+        <ThemeToggle />
+      </div>
+      <div className="panel login">
+        <h1>FDB Dashboard</h1>
+        <p className="muted">Sign in to track your data broker requests.</p>
+        {error && (
+          <p className="error" role="alert">
+            {authErrors[error]}
+          </p>
+        )}
+        <a
+          className="button primary"
+          href={`/api/oidc/login?next=${encodeURIComponent(next)}`}
+        >
+          Sign in with {name}
+        </a>
+      </div>
+    </main>
   );
 }
 
