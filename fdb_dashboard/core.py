@@ -41,7 +41,7 @@ def write_private(path: Path, value: object) -> None:
         out.write(json.dumps(value, indent=1).encode())
 
 
-def access(settings: dict[str, Any], action: str = "read", value: str = "") -> str:
+def access(settings: dict[str, Any], action: str = "read", value: str = "") -> str | None:
     """Upstream's password manager, or a private file where there is none."""
     path = _credential_path()
     if not path.exists() and os.name == "posix" and Path("/usr/bin/security").exists():
