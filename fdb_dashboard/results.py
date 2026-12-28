@@ -19,6 +19,7 @@ from fuck_data_brokers import (
 from . import brokers, digest, mailbox, outbox
 
 State = dict[str, Any]
+OPEN_FORM = "Open broker form"
 
 NO_MAILBOX = (
     "No mailbox is set up for sending. Connect one under Settings, "
@@ -159,6 +160,30 @@ def _avoided(state: State, match: str, forms: bool) -> str:
     return "Platforms are excluded, so nothing was written for " + ", ".join(names[:5]) + "."
 
 
+def _no_letters(state: State, match: str, regional: bool, notes: list[str]) -> dict[str, Any]:
+    notes.append(_avoided(state, match, False))
+    if regional:
+        notes.append(REGIONAL)
+    waiting = len(records.forms_waiting(state))
+    if waiting:
+        notes.append(f"{_count(waiting, 'form')} waiting under Needs action.")
+    return _result(
+        "No new letters to write" + (" for this filter." if match else "."),
+        notes=notes,
+        forms=bool(waiting),
+    )
+
+
+def _letter(state: State, request: dict[str, Any], regional: bool) -> dict[str, str]:
+    broker = state["brokers"][request["broker"]]
+    text = broker.get("email", "")
+    link = ""
+    if regional and broker.get("mode") == "named":
+        text = f"{text}. {broker['instructions']['en']}"
+        link = broker.get("rights_url", "")
+    return _item(_name(state, request["ref"]), text, link, "Provider page")
+
+
 def letters(
     state: State, limit: int, match: str, everything: bool, keys: set[str] | None = None
 ) -> dict[str, Any]:
@@ -172,19 +197,8 @@ def letters(
     ]
     regional = bool(regions.region(profile))
     if not made:
-        notes.append(_avoided(state, match, False))
-        if regional:
-            notes.append(REGIONAL)
-        waiting = len(records.forms_waiting(state))
-        if waiting:
-            notes.append(f"{_count(waiting, 'form')} waiting under Needs action.")
-        return _result(
-            "No new letters to write" + (" for this filter." if match else "."),
-            notes=notes,
-            forms=bool(waiting),
-        )
-    platforms = [r for r in made if roster.is_app(r["broker"])]
-    if everything and platforms:
+        return _no_letters(state, match, regional, notes)
+    if everything and any(roster.is_app(r["broker"]) for r in made):
         notes.append(
             "These platform letters ask for your account to be closed and all of it deleted. Download your data first."
         )
@@ -200,19 +214,10 @@ def letters(
         )
     if state.get("simplelogin"):
         notes.append("SimpleLogin is on. Send these from the Outbox with Send queued mail.")
-    items: list[dict[str, str]] = []
-    for request in made:
-        broker = state["brokers"][request["broker"]]
-        text = broker.get("email", "")
-        link = ""
-        if regional and broker.get("mode") == "named":
-            text = f"{text}. {broker['instructions']['en']}"
-            link = broker.get("rights_url", "")
-        items.append(_item(_name(state, request["ref"]), text, link, "Provider page"))
     return _result(
         f"Wrote {_count(len(made), 'letter')}. Nothing has been sent.",
         notes=notes,
-        sections=[_section("New letters", items)],
+        sections=[_section("New letters", [_letter(state, r, regional) for r in made])],
         outbox=True,
     )
 
@@ -260,7 +265,7 @@ def forms(state: State, limit: int, match: str, keys: set[str] | None = None) ->
             _name(state, r["ref"]),
             "",
             formcheck.request_form(state, r),
-            "Open broker form",
+            OPEN_FORM,
         )
         for r in shown
     ]
@@ -303,7 +308,7 @@ def chase(state: State) -> dict[str, Any]:
                         r["broker"],
                         "Submit this reminder on their form.",
                         r["form"],
-                        "Open broker form",
+                        OPEN_FORM,
                     )
                     for r in reminders
                 ],
@@ -404,7 +409,7 @@ def _answered(state: State, found: dict[str, Any]) -> dict[str, Any]:
         sections=[
             _section(
                 "Broker form",
-                [_item(_name(state, ref), "", form, "Open broker form")] if form else [],
+                [_item(_name(state, ref), "", form, OPEN_FORM)] if form else [],
             )
         ],
         answer={
@@ -498,13 +503,9 @@ def checkform(state: State, ref: str, url: str) -> dict[str, Any]:
     fields: list[dict[str, str]] = []
     for field in done["fields"]:
         asks = field["asks"]
-        what = (
-            "Your letter already gives this"
-            if asks in formcheck.LETTER_GIVES
-            else f"Asks for {asks}"
-            if asks
-            else ""
-        )
+        what = f"Asks for {asks}" if asks else ""
+        if asks in formcheck.LETTER_GIVES:
+            what = "Your letter already gives this"
         level = REQUIRED.get(field["required"], "")
         fields.append(
             _item(

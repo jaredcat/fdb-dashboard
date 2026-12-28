@@ -282,8 +282,9 @@ class Oidc(Base):
         metadata = provider.metadata()
         provider._verify(metadata, self.fake.token(), "n")  # pyright: ignore[reportPrivateUsage]
         self.fake.key = self.fake.published = OTHER
+        token = self.fake.token()
         with self.assertRaises(oidc.SignInError):
-            provider._verify(metadata, self.fake.token(), "n")  # pyright: ignore[reportPrivateUsage]
+            provider._verify(metadata, token, "n")  # pyright: ignore[reportPrivateUsage]
         self.assertEqual(self.fake.key_fetches, 1)
         provider._keys_at -= oidc.REFRESH_SECONDS + 1  # pyright: ignore[reportPrivateUsage]
         provider._verify(metadata, self.fake.token(), "n")  # pyright: ignore[reportPrivateUsage]

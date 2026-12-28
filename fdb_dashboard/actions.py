@@ -564,7 +564,7 @@ def serve() -> int:
     signal.signal(signal.SIGTERM, stop)
     server = ThreadingHTTPServer(("0.0.0.0", 8080), Handler)  # noqa: S104 - served to other containers
     try:
-        server.serve_forever()
+        server.serve_forever()  # NOSONAR(S5332) - internal service between containers
     finally:
         server.server_close()
     return 0

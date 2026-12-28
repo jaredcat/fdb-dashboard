@@ -63,7 +63,7 @@ class Base(unittest.TestCase):
         ):
             os.environ.pop(name, None)
 
-    def start(self) -> None:
+    def start(self) -> None:  # NOSONAR(S5899) - helper for subclasses
         app = server.Server(("127.0.0.1", 0))
         thread = threading.Thread(target=app.serve_forever, daemon=True)
         thread.start()

@@ -34,6 +34,8 @@ from . import config, core, mailbox, summary
 
 CLI = config.cli_name()
 CLOSED = {"done", "no_record"}
+DISMISS = "Dismiss this reminder"
+VIEW_EMAIL = "View original email: "
 
 
 def clean(value: object) -> str:
@@ -331,7 +333,9 @@ class _Digest:
             )
         return f"After submitting: {CLI} {command}" if command else ""
 
-    def dismiss_link(self, key: str, ref: str, label: str, command: str) -> str:
+    def dismiss_link(
+        self, key: str, ref: str, label: str = DISMISS, command: str = "To dismiss this reminder"
+    ) -> str:
         if self.links:
             return f"{label}: " + self.confirmations.link(self.state, "dismiss", key, ref)
         return f"{command}: {CLI} digest-done {key}"
@@ -397,9 +401,7 @@ class _Digest:
                     else "This broker requires its own form.",
                     url or "No form address is recorded. Check the broker's privacy page.",
                     self.submit_link(form_key, ref, f"sent {ref}"),
-                    self.dismiss_link(
-                        form_key, ref, "Dismiss this reminder", "To dismiss this reminder"
-                    ),
+                    self.dismiss_link(form_key, ref),
                 ],
                 ref,
                 "form",
@@ -439,10 +441,7 @@ class _Digest:
         if wants_form:
             details.append(self.reply_form(item, request))
         if self.links:
-            details.append(
-                "View original email: "
-                + self.confirmations.link(self.state, "view", key, ref or "")
-            )
+            details.append(VIEW_EMAIL + self.confirmations.link(self.state, "view", key, ref or ""))
         else:
             details.append(mail_link(self.profile, item.get("message_id"), item.get("subject", "")))
         if self.links and wants_form:
@@ -451,7 +450,7 @@ class _Digest:
             self.dismiss_link(
                 key,
                 ref,
-                "Mark as handled" if kind == "click_link" else "Dismiss this reminder",
+                "Mark as handled" if kind == "click_link" else DISMISS,
                 "When handled",
             )
         )
@@ -507,9 +506,7 @@ class _Digest:
                 [
                     ATTENTION[request["state"]],
                     url,
-                    self.dismiss_link(
-                        key, ref, "Dismiss this reminder", "To dismiss this reminder"
-                    ),
+                    self.dismiss_link(key, ref),
                 ],
                 ref,
                 request["state"],
@@ -533,9 +530,7 @@ class _Digest:
                     f"You can complain to {complaint['regulator']}. {clean(complaint['how'])}"
                     if complaint["regulator"]
                     else clean(complaint["how"]),
-                    self.dismiss_link(
-                        key, ref, "Dismiss this reminder", "To dismiss this reminder"
-                    ),
+                    self.dismiss_link(key, ref),
                 ],
                 ref,
                 "complaint",
@@ -734,7 +729,7 @@ def _button(label: str, url: str) -> str:
         "border-radius:6px;font-size:13px;line-height:1.3;"
         "font-weight:600;text-decoration:none;"
     )
-    if label != "Dismiss this reminder":
+    if label != DISMISS:
         style += "background:#1d4ed8;border:1px solid #1d4ed8;color:#ffffff;"
     else:
         style += "background:#ffffff;border:1px solid #d1d5db;color:#374151;"
@@ -752,14 +747,18 @@ def _url_line(url: str) -> str:
             + html.escape(parsed.netloc)
             + "</span>"
         )
-    return f'<div style="margin:0 0 8px;">{rendered}</div>'
+    return _block("margin:0 0 8px;", rendered)
+
+
+def _block(style: str, content: str) -> str:
+    return f'<div style="{style}">{content}</div>'
 
 
 def _detail(detail: str) -> str:
     esc = html.escape
-    if detail.startswith("View original email: "):
-        url = detail.removeprefix("View original email: ")
-        return '<div style="margin:0 0 8px;">' + _anchor(url, "View original email") + "</div>"
+    if detail.startswith(VIEW_EMAIL):
+        url = detail.removeprefix(VIEW_EMAIL)
+        return _block("margin:0 0 8px;", _anchor(url, "View original email"))
     if re.fullmatch(r"https?://\S+", detail):
         return _url_line(detail)
     if detail.startswith(("From: ", "Subject: ")):
@@ -769,12 +768,8 @@ def _detail(detail: str) -> str:
             f'<span style="font-weight:600;">{esc(key)}:</span> {esc(value)}</div>'
         )
     if CLI in detail:
-        return (
-            '<div style="margin:8px 0 0;font-size:13px;color:#374151;">'
-            + _linked(detail)
-            + "</div>"
-        )
-    return f'<div style="margin:0 0 10px;color:#374151;">{_linked(detail)}</div>'
+        return _block("margin:8px 0 0;font-size:13px;color:#374151;", _linked(detail))
+    return _block("margin:0 0 10px;color:#374151;", _linked(detail))
 
 
 def _card(title: str, details: list[str]) -> str:
@@ -791,8 +786,9 @@ def _card(title: str, details: list[str]) -> str:
             card.append(_detail(detail))
     if buttons:
         card.append(
-            '<div style="margin-top:14px;padding-top:12px;'
-            'border-top:1px solid #f0f0f0;">' + "".join(buttons) + "</div>"
+            _block(
+                "margin-top:14px;padding-top:12px;border-top:1px solid #f0f0f0;", "".join(buttons)
+            )
         )
     return (
         '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '

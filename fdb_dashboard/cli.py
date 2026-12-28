@@ -2,6 +2,7 @@
 
 import argparse
 import getpass
+import json
 import os
 import sys
 import tempfile
@@ -119,75 +120,77 @@ def init_data(path: str) -> int:
     return 0
 
 
+def serve_demo(host: str | None, port: int | None) -> int:
+    with tempfile.TemporaryDirectory() as root:
+        root = os.path.realpath(root)
+        people = demo.seed(root)
+        for variable in (
+            "FDB_DASHBOARD_CONFIG",
+            "FDB_DASHBOARD_CONFIG_DIR",
+            "FDB_DASHBOARD_DATA_DIR",
+            "FDB_DASHBOARD_ADMINS",
+            "FDB_DASHBOARD_USERS_FILE",
+            "FDB_DASHBOARD_PASSWORD_FILE",
+            "FDB_DASHBOARD_URL",
+            "FDB_GMAIL_CLIENT_ID",
+            "FDB_GMAIL_CLIENT_SECRET",
+            "FDB_GRAPH_CLIENT_ID",
+            "FDB_GRAPH_TENANT",
+            "FDB_DASHBOARD_ALLOW_PRIVATE_MAIL",
+        ):
+            os.environ.pop(variable, None)
+        os.environ.update(
+            FDB_DASHBOARD_DEMO="1",
+            FDB_DASHBOARD_AUTH="password",
+            FDB_DASHBOARD_USERNAME="admin",
+            FDB_DASHBOARD_PASSWORD="demo-password-only",  # noqa: S106 - demo data only
+            FDB_DASHBOARD_PEOPLE=json.dumps(people),
+            FDB_HOME=people["john"]["home"],
+        )
+        print("Demo login: admin / demo-password-only", flush=True)
+        return server.serve(host, port)
+
+
+def hash_password() -> int:
+    if not sys.stdin.isatty():
+        raise ValueError("Run hash-password at a terminal.")
+    password = getpass.getpass("Password: ")
+    if len(password) < 12 or password != getpass.getpass("Repeat password: "):
+        raise ValueError("Enter the same password twice, at least 12 characters.")
+    print(server.hash_password(password))
+    return 0
+
+
+def connect_gmail() -> int:
+    from fuck_data_brokers import cli as upstream
+
+    # The client is chosen during setup, so offer the shared secret until then.
+    secret = core.instance_gmail_secret() or core.gmail_client()[1]
+    if not os.environ.get("FDB_GMAIL_CLIENT_SECRET") and secret:
+        os.environ["FDB_GMAIL_CLIENT_SECRET"] = secret
+    return upstream.main(["setup", "--mail", "gmail", "--remember"])
+
+
 def run(args: argparse.Namespace) -> int:
-    name = args.command
-    if name == "serve":
-        return server.serve(args.host, args.port)
-    if name == "demo":
-        with tempfile.TemporaryDirectory() as root:
-            root = os.path.realpath(root)
-            people = demo.seed(root)
-            for variable in (
-                "FDB_DASHBOARD_CONFIG",
-                "FDB_DASHBOARD_CONFIG_DIR",
-                "FDB_DASHBOARD_DATA_DIR",
-                "FDB_DASHBOARD_ADMINS",
-                "FDB_DASHBOARD_USERS_FILE",
-                "FDB_DASHBOARD_PASSWORD_FILE",
-                "FDB_DASHBOARD_URL",
-                "FDB_GMAIL_CLIENT_ID",
-                "FDB_GMAIL_CLIENT_SECRET",
-                "FDB_GRAPH_CLIENT_ID",
-                "FDB_GRAPH_TENANT",
-                "FDB_DASHBOARD_ALLOW_PRIVATE_MAIL",
-            ):
-                os.environ.pop(variable, None)
-            import json
-
-            os.environ.update(
-                FDB_DASHBOARD_DEMO="1",
-                FDB_DASHBOARD_AUTH="password",
-                FDB_DASHBOARD_USERNAME="admin",
-                FDB_DASHBOARD_PASSWORD="demo-password-only",  # noqa: S106 - demo data only
-                FDB_DASHBOARD_PEOPLE=json.dumps(people),
-                FDB_HOME=people["john"]["home"],
-            )
-            print("Demo login: admin / demo-password-only", flush=True)
-            return server.serve(args.host, args.port)
-    if name == "hash-password":
-        if not sys.stdin.isatty():
-            raise ValueError("Run hash-password at a terminal.")
-        password = getpass.getpass("Password: ")
-        if len(password) < 12 or password != getpass.getpass("Repeat password: "):
-            raise ValueError("Enter the same password twice, at least 12 characters.")
-        print(server.hash_password(password))
-        return 0
-    if name == "serve-actions":
-        return actions.serve()
-    if name == "init-data":
-        return init_data(args.path)
-    if name == "digest":
-        return for_each(homes(args, several=True), lambda: digest.run(send=args.send))
-    if name == "refresh":
-        return for_each(homes(args, several=True), lambda: print(model.refresh()["message"]))
-    if name == "scheduled-digest":
-        return for_each(homes(args, several=True), scheduled_digest)
-    if name == "digest-to":
-        return for_each(homes(args), lambda: digest.set_recipient(args.address))
-    if name == "digest-done":
-        return for_each(homes(args), lambda: digest.dismiss(args.keys))
-    if name == "connect-gmail":
-        from fuck_data_brokers import cli as upstream
-
-        def connect() -> int:
-            # The client is chosen during setup, so offer the shared secret until then.
-            secret = core.instance_gmail_secret() or core.gmail_client()[1]
-            if not os.environ.get("FDB_GMAIL_CLIENT_SECRET") and secret:
-                os.environ["FDB_GMAIL_CLIENT_SECRET"] = secret
-            return upstream.main(["setup", "--mail", "gmail", "--remember"])
-
-        return for_each(homes(args), connect)
-    raise ValueError("Unknown command.")
+    commands: dict[str, Callable[[], int]] = {
+        "serve": lambda: server.serve(args.host, args.port),
+        "demo": lambda: serve_demo(args.host, args.port),
+        "hash-password": hash_password,
+        "serve-actions": actions.serve,
+        "init-data": lambda: init_data(args.path),
+        "digest": lambda: for_each(homes(args, several=True), lambda: digest.run(send=args.send)),
+        "refresh": lambda: for_each(
+            homes(args, several=True), lambda: print(model.refresh()["message"])
+        ),
+        "scheduled-digest": lambda: for_each(homes(args, several=True), scheduled_digest),
+        "digest-to": lambda: for_each(homes(args), lambda: digest.set_recipient(args.address)),
+        "digest-done": lambda: for_each(homes(args), lambda: digest.dismiss(args.keys)),
+        "connect-gmail": lambda: for_each(homes(args), connect_gmail),
+    }
+    command = commands.get(args.command)
+    if not command:
+        raise ValueError("Unknown command.")
+    return command()
 
 
 def main(argv: list[str] | None = None) -> int:

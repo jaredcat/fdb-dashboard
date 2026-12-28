@@ -54,7 +54,7 @@ class Managed(Base):
     def saved(self, name: str) -> dict[str, Any]:
         return json.loads((self.config / name).read_text())
 
-    def bootstrap(self) -> str:
+    def bootstrap(self) -> str:  # NOSONAR(S5899) - helper for subclasses
         self.start()
         body = {"code": self.app.auth.setup_code, "username": "owner", "password": PASSWORD}
         status, shown, headers = self.request("/api/bootstrap", body)
@@ -106,9 +106,9 @@ class Bootstrap(Managed):
         self.assertEqual(found, [403] * 10 + [429])
 
     def test_off_without_config_directory(self) -> None:
+        del os.environ["FDB_DASHBOARD_CONFIG_DIR"]
+        os.environ["FDB_DASHBOARD_PEOPLE"] = json.dumps(self.people)
         with self.assertRaisesRegex(ValueError, "FDB_DASHBOARD_PASSWORD"):
-            del os.environ["FDB_DASHBOARD_CONFIG_DIR"]
-            os.environ["FDB_DASHBOARD_PEOPLE"] = json.dumps(self.people)
             server.Server(("127.0.0.1", 0))
         os.environ["FDB_DASHBOARD_PASSWORD"] = "test-password-long"  # noqa: S105 - test password
         self.start()

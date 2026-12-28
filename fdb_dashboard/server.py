@@ -48,6 +48,10 @@ CSP = (
 )
 
 
+def https(url: str) -> bool:
+    return url.startswith("https:")
+
+
 def hash_password(password: str, salt: str | None = None) -> str:
     salt = salt or secrets.token_hex(16)
     derived = hashlib.scrypt(password.encode(), salt=salt.encode(), n=16384, r=8, p=1, dklen=64)
@@ -185,7 +189,7 @@ class Auth:
                     self.id_tokens[data["id"]] = (identity.id_token, data["expires"])
             body = actions.encode(json.dumps(data).encode())
             value = f"{body}.{self._sign(body)}"
-        secure = "; Secure" if self.public.startswith("https:") else ""
+        secure = "; Secure" if https(self.public) else ""
         return f"fdb_session={value}; Path=/; HttpOnly; SameSite=Lax; Max-Age={age}{secure}"
 
     def session(self, headers: Message) -> dict[str, Any] | None:
@@ -339,6 +343,7 @@ class Handler(BaseHTTPRequestHandler):
     timeout = 30
 
     def log_message(self, format: str, *args: Any) -> None:
+        # Silence the default per-request access log.
         pass
 
     def redirect(self, location: str, *cookies: str) -> None:
@@ -423,7 +428,7 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(data, dict):
                 raise ValueError
         except ValueError:
-            raise Unavailable("Invalid request.", 400) from None
+            raise Unavailable.invalid() from None
         return cast("dict[str, Any]", data)
 
     def route(self, path: str) -> None:
@@ -434,78 +439,100 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, {"ok": True})
         if reading and not path.startswith("/api/"):
             return self.static(path)
-        if self.command == "POST" and path == "/api/login" and auth.mode == "password":
-            user = auth.login(self.client_address[0], self.body())
-            return self.send(200, {"ok": True}, cookie=auth.cookie(user))
-        if (
-            self.command == "POST"
-            and path in ("/api/bootstrap", "/api/invite")
-            and auth.mode == "password"
-            and config.managed()
-        ):
-            data = self.body()
-            auth.throttle(path, self.client_address[0])
-            join = admin.bootstrap if path == "/api/bootstrap" else admin.invitation
-            joined, shown = join(server, data)
-            return self.send(200, shown, cookie=auth.cookie(joined) if joined else None)
-        if (
-            self.command == "GET"
-            and auth.mode == "oidc"
-            and path in ("/api/oidc/login", "/api/oidc/callback")
-        ):
-            return self.oidc(auth, path)
-        if self.command == "POST" and path == "/api/logout":
-            self.body()
-            target = auth.logout(self.headers)
-            cookie = auth.cookie(None) if auth.mode in ("password", "oidc") else None
-            result: dict[str, Any] = {"ok": True}
-            if target:
-                result["redirect"] = target
-            return self.send(200, result, cookie=cookie)
+        sign_in = self.sign_in(auth, path)
+        if sign_in:
+            return sign_in()
         user = auth.user(self.client_address[0], self.headers)
         groups = auth.memberships(self.headers) if user else []
         callback = re.fullmatch(r"/api/oauth/(gmail|graph)/callback", path)
         if self.command == "GET" and callback:
             return self.mail_callback(callback.group(1), user, groups)
         # The web app asks this before sign-in, to learn which sign-in to show.
-        if not user and not (reading and path == "/api/session"):
-            raise Unavailable("Sign in to continue.", 401)
         if reading and path == "/api/session":
-            return self.send(
-                200,
-                {
-                    "user": user,
-                    "mode": auth.mode,
-                    "provider": auth.oidc.name if auth.mode == "oidc" else None,
-                    "people": [
-                        {"slug": slug, "name": person["name"]}
-                        for slug, person in server.people.items()
-                        if user and allowed(person, user, groups)
-                    ],
-                    "admin": auth.is_admin(user),
-                    "bootstrap": bool(auth.setup_code),
-                    "demo": demo.active(),
-                    "versions": server.versions if user else None,
-                },
-            )
+            return self.session(server, user, groups)
+        if not user:
+            raise Unavailable("Sign in to continue.", 401)
+        return self.signed_in(server, path, user, groups)
+
+    def signed_in(self, server: Server, path: str, user: str, groups: list[str]) -> None:
         if path.startswith("/api/admin/") and config.managed():
-            return self.admin(path.removeprefix("/api/admin/"), cast("str", user))
+            return self.admin(path.removeprefix("/api/admin/"), user)
         match = re.fullmatch(
             r"/api/people/([^/]+)(?:/(refresh|action|command|brokers|profile|mail|mail/oauth/start|mail/smtp|mail/disconnect|email/[^/]+))?",
             path,
         )
         if not match:
-            raise Unavailable("Not found.", 404)
+            raise Unavailable.not_found()
         slug, operation = match.group(1), match.group(2) or ""
         if slug not in server.people or not allowed(server.people[slug], user, groups):
             raise Unavailable("This dashboard is not available.", 404)
-        if reading and not operation:
-            return self.send(200, server.run_for(slug, model.get, missing=model.empty))
-        if reading and operation == "brokers":
-            query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(self.path).query))
-            return self.send(200, server.run_for(slug, lambda: brokers.get(query.get("q", ""))))
-        if reading and operation == "profile":
-            return self.send(200, server.run_for(slug, onboarding.get, missing=onboarding.empty))
+        return self.person(server, slug, operation, user)
+
+    def sign_in(self, auth: Auth, path: str) -> Callable[[], None] | None:
+        """The handler for a sign-in or sign-out path, if this is one."""
+        if self.command == "GET":
+            if auth.mode == "oidc" and path in ("/api/oidc/login", "/api/oidc/callback"):
+                return lambda: self.oidc(auth, path)
+            return None
+        if self.command != "POST":
+            return None
+        if path == "/api/logout":
+            return lambda: self.logout(auth)
+        if auth.mode != "password":
+            return None
+        if path == "/api/login":
+            return lambda: self.login(auth)
+        if path in ("/api/bootstrap", "/api/invite") and config.managed():
+            return lambda: self.join(path)
+        return None
+
+    def login(self, auth: Auth) -> None:
+        user = auth.login(self.client_address[0], self.body())
+        self.send(200, {"ok": True}, cookie=auth.cookie(user))
+
+    def join(self, path: str) -> None:
+        server = cast("Server", self.server)
+        auth = server.auth
+        data = self.body()
+        auth.throttle(path, self.client_address[0])
+        join = admin.bootstrap if path == "/api/bootstrap" else admin.invitation
+        joined, shown = join(server, data)
+        self.send(200, shown, cookie=auth.cookie(joined) if joined else None)
+
+    def logout(self, auth: Auth) -> None:
+        self.body()
+        target = auth.logout(self.headers)
+        cookie = auth.cookie(None) if auth.mode in ("password", "oidc") else None
+        result: dict[str, Any] = {"ok": True}
+        if target:
+            result["redirect"] = target
+        self.send(200, result, cookie=cookie)
+
+    def session(self, server: Server, user: str | None, groups: list[str]) -> None:
+        auth = server.auth
+        self.send(
+            200,
+            {
+                "user": user,
+                "mode": auth.mode,
+                "provider": auth.oidc.name if auth.mode == "oidc" else None,
+                "people": [
+                    {"slug": slug, "name": person["name"]}
+                    for slug, person in server.people.items()
+                    if user and allowed(person, user, groups)
+                ],
+                "admin": auth.is_admin(user),
+                "bootstrap": bool(auth.setup_code),
+                "demo": demo.active(),
+                "versions": server.versions if user else None,
+            },
+        )
+
+    def person(self, server: Server, slug: str, operation: str, user: str) -> None:
+        if operation.startswith("mail"):
+            return self.mail(slug, operation, user)
+        if self.command in ("GET", "HEAD"):
+            return self.read_person(server, slug, operation)
         if self.command == "POST" and operation == "profile":
             values = onboarding.check(self.body())
             if not values["accept_policy"] and not Path(server.people[slug]["home"]).is_dir():
@@ -516,23 +543,31 @@ class Handler(BaseHTTPRequestHandler):
                     slug, lambda: onboarding.save(values), create=values["accept_policy"]
                 ),
             )
-        if operation.startswith("mail"):
-            return self.mail(slug, operation, cast("str", user))
-        if reading and operation.startswith("email/"):
+        if self.command == "POST" and operation in ("refresh", "action", "command"):
+            data = self.body(COMMAND_BYTES if operation == "command" else 16384)
+            work = {
+                "refresh": model.refresh,
+                "action": lambda: model.apply(data, user),
+                "command": lambda: writes.run(data),
+            }[operation]
+            return self.send(200, server.run_for(slug, work))
+        raise Unavailable.not_found()
+
+    def read_person(self, server: Server, slug: str, operation: str) -> None:
+        if not operation:
+            return self.send(200, server.run_for(slug, model.get, missing=model.empty))
+        if operation == "brokers":
+            query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(self.path).query))
+            return self.send(200, server.run_for(slug, lambda: brokers.get(query.get("q", ""))))
+        if operation == "profile":
+            return self.send(200, server.run_for(slug, onboarding.get, missing=onboarding.empty))
+        if operation.startswith("email/"):
             key = urllib.parse.unquote(operation[6:])
             return self.send(
                 200,
                 server.run_for(slug, lambda: actions.view_email({"action": "view", "key": key})),
             )
-        if self.command == "POST" and operation in ("refresh", "action", "command"):
-            data = self.body(COMMAND_BYTES if operation == "command" else 16384)
-            work = {
-                "refresh": model.refresh,
-                "action": lambda: model.apply(data, cast("str", user)),
-                "command": lambda: writes.run(data),
-            }[operation]
-            return self.send(200, server.run_for(slug, work))
-        raise Unavailable("Not found.", 404)
+        raise Unavailable.not_found()
 
     def admin(self, operation: str, user: str) -> None:
         server = cast("Server", self.server)
@@ -551,7 +586,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, admin.invite(server, self.body()))
             if operation == "oauth-client":
                 return self.send(200, admin.save_oauth_client(server, self.body(), base))
-        raise Unavailable("Not found.", 404)
+        raise Unavailable.not_found()
 
     def mail_base(self) -> str:
         public = cast("Server", self.server).auth.public
@@ -570,7 +605,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.command in ("GET", "HEAD") and operation == "mail":
             return self.send(200, server.run_for(slug, lambda: mailsetup.status(base)))
         if self.command != "POST" or operation == "mail":
-            raise Unavailable("Not found.", 404)
+            raise Unavailable.not_found()
         body = self.body()
         if operation == "mail/oauth/start":
             owner = self.owner(user)
@@ -580,7 +615,7 @@ class Handler(BaseHTTPRequestHandler):
                     slug, lambda: mailsetup.start(server.flows, slug, owner, base, body)
                 ),
             )
-            cookie = mailsetup.flow_cookie(browser, base.startswith("https:"))
+            cookie = mailsetup.flow_cookie(browser, https(base))
             return self.send(200, {"url": url}, cookie=cookie)
         if operation == "mail/smtp":
             values = mailsetup.check_smtp(body)
@@ -593,7 +628,7 @@ class Handler(BaseHTTPRequestHandler):
                 200, server.run_for(slug, lambda: mailsetup.save_smtp(settings, credential, base))
             )
         if body:
-            raise Unavailable("Invalid request.", 400)
+            raise Unavailable.invalid()
         token = cast("str", server.run_for(slug, mailsetup.disconnect))
         message = "Mailbox disconnected."
         if not mailsetup.revoke(token):
@@ -606,16 +641,21 @@ class Handler(BaseHTTPRequestHandler):
         pairs = urllib.parse.parse_qsl(urllib.parse.urlsplit(self.path).query)
         query = dict(pairs)
         flow = server.flows.take(query.get("state", ""))
-        cleared = mailsetup.flow_cookie("", server.auth.public.startswith("https:"))
+        cleared = mailsetup.flow_cookie("", https(server.auth.public))
         if not user:
             return self.redirect("/", cleared)
-        if not flow:
-            return self.redirect("/?mail=expired", cleared)
-        browser = core.cookie(self.headers, mailsetup.FLOW_COOKIE)
-        person = server.people.get(flow.slug)
-        if not person or not allowed(person, user, groups):
-            return self.redirect("/?mail=expired", cleared)
-        if not mailsetup.bound(flow, provider, self.owner(user), browser):
+        person = server.people.get(flow.slug) if flow else None
+        if (
+            not flow
+            or not person
+            or not allowed(person, user, groups)
+            or not mailsetup.bound(
+                flow,
+                provider,
+                self.owner(user),
+                core.cookie(self.headers, mailsetup.FLOW_COOKIE),
+            )
+        ):
             return self.redirect("/?mail=expired", cleared)
         outcome = "connected"
         try:
@@ -661,11 +701,11 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/assets/"):
             file = (root / urllib.parse.unquote(path).lstrip("/")).resolve()
             if not file.is_relative_to(root / "assets") or not file.is_file():
-                raise Unavailable("Not found.", 404)
+                raise Unavailable.not_found()
         else:
             slug = path.strip("/")
             if path != "/" and ("/" in slug or slug in config.RESERVED):
-                raise Unavailable("Not found.", 404)
+                raise Unavailable.not_found()
             file = root / "index.html"
             if not file.is_file():
                 raise Unavailable("The web app has not been built.", 503)
@@ -675,7 +715,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def refresh_periodically(server: Server, seconds: int, stop: threading.Event) -> None:
     while not stop.wait(seconds):
-        for slug, person in list(server.people.items()):
+        for slug, person in server.people.items():
             if not (Path(person["home"]) / "state.json").exists():
                 continue
             try:
@@ -709,7 +749,7 @@ def serve(host: str | None = None, port: int | str | None = None) -> int:
             flush=True,
         )
     try:
-        server.serve_forever()
+        server.serve_forever()  # NOSONAR(S5332) - TLS is terminated by a reverse proxy
     finally:
         stop.set()
         server.server_close()

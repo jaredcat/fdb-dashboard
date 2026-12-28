@@ -87,7 +87,7 @@ def read(name: str) -> dict[str, Any]:
         raise ValueError(f"{name} in the config directory is not valid JSON.") from None
     if not isinstance(data, dict):
         raise ValueError(f"{name} in the config directory must hold a JSON object.")
-    return cast("dict[str, Any]", data)
+    return cast(dict[str, Any], data)
 
 
 def write(name: str, value: dict[str, Any]) -> None:
@@ -101,7 +101,7 @@ def write(name: str, value: dict[str, Any]) -> None:
 
 def oauth_client(provider: str) -> dict[str, str]:
     """The mailbox sign-in client an admin saved, if any."""
-    return cast("dict[str, str]", read(INSTANCE).get("oauth", {}).get(provider, {}))
+    return cast(dict[str, str], read(INSTANCE).get("oauth", {}).get(provider, {}))
 
 
 def people() -> dict[str, dict[str, Any]]:
@@ -123,7 +123,13 @@ def people() -> dict[str, dict[str, Any]]:
         data = {"me": {"home": home}}
     if not isinstance(data, dict) or not data:
         raise ValueError("Configure at least one person.")
-    return parse(cast("dict[str, Any]", data))
+    return parse(cast(dict[str, Any], data))
+
+
+def _names(value: object) -> bool:
+    return isinstance(value, list) and all(
+        isinstance(name, str) for name in cast(list[object], value)
+    )
 
 
 def parse(data: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -134,7 +140,7 @@ def parse(data: dict[str, Any]) -> dict[str, dict[str, Any]]:
     for slug, entry in data.items():
         if not SLUG.fullmatch(slug) or slug in reserved or not isinstance(entry, dict):
             raise ValueError(f"Invalid person configuration: {slug}")
-        entry = cast("dict[str, Any]", entry)
+        entry = cast(dict[str, Any], entry)
         home = entry.get("home")
         if not isinstance(home, str) or not Path(home).is_absolute():
             raise ValueError(f"An absolute home directory is required for {slug}.")
@@ -142,23 +148,18 @@ def parse(data: dict[str, Any]) -> dict[str, dict[str, Any]]:
         if resolved in homes:
             raise ValueError("Each person must have a separate data directory.")
         homes.add(resolved)
-        groups = entry.get("groups", [])
-        if not isinstance(groups, list) or not all(
-            isinstance(g, str) for g in cast("list[object]", groups)
-        ):
-            raise ValueError(f"groups must be a list of group names for {slug}.")
-        users = entry.get("users", [] if "groups" in entry else ["*"])
-        if not isinstance(users, list) or not all(
-            isinstance(u, str) for u in cast("list[object]", users)
-        ):
-            raise ValueError(f"users must be a list of usernames for {slug}.")
-        result[slug] = {
-            "home": home,
-            "name": entry.get("name") or slug,
-            "users": users,
-            "groups": groups,
-        }
+        result[slug] = {"home": home, "name": entry.get("name") or slug, **_access(slug, entry)}
     return result
+
+
+def _access(slug: str, entry: dict[str, Any]) -> dict[str, Any]:
+    groups = entry.get("groups", [])
+    if not _names(groups):
+        raise ValueError(f"groups must be a list of group names for {slug}.")
+    users = entry.get("users", [] if "groups" in entry else ["*"])
+    if not _names(users):
+        raise ValueError(f"users must be a list of usernames for {slug}.")
+    return {"users": users, "groups": groups}
 
 
 def slug_for_current_home() -> str | None:

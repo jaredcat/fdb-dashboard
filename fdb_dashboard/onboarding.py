@@ -75,7 +75,7 @@ def get() -> dict[str, Any]:
 def check(body: dict[str, Any]) -> dict[str, Any]:
     """The fields of a profile request, before any data directory is touched."""
     if set(body) - {*FIELDS, *FLAGS}:
-        raise Unavailable("Invalid request.", 400)
+        raise Unavailable.invalid()
     values: dict[str, Any] = {}
     for key in FIELDS:
         value = body.get(key, "")
@@ -86,7 +86,7 @@ def check(body: dict[str, Any]) -> dict[str, Any]:
     for key in FLAGS:
         value = body.get(key, False)
         if not isinstance(value, bool):
-            raise Unavailable("Invalid request.", 400)
+            raise Unavailable.invalid()
         values[key] = value
     if values["place"] not in laws.PLACES:
         raise Unavailable("Choose where you live.", 400)
@@ -130,19 +130,53 @@ def _load(state: dict[str, Any]) -> tuple[int | None, str]:
     return len(regions.available(state)), ""
 
 
+def _checked(old: dict[str, Any], values: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+    if old and values["setup"]:
+        raise Unavailable("This profile was already set up. Reload the page.", 409)
+    if not old and not values["accept_policy"]:
+        raise Unavailable("Accept the f-ck_data_brokers policy to continue.", 400)
+    if not old or not _locked():
+        return values, False
+    if values["email"].lower() != str(old.get("email", "")).lower():
+        raise Unavailable(LOCKED, 409)
+    return {**values, "email": old["email"]}, True
+
+
+def _notes(
+    profile: dict[str, Any], rewritten: int, discarded: int, brokers: int | None, problem: str
+) -> list[str]:
+    notes: list[str] = []
+    if rewritten:
+        notes.append(
+            f"{rewritten} unsent request{'s' * (rewritten != 1)} now "
+            f"{'carry' if rewritten != 1 else 'carries'} these details."
+        )
+    if discarded:
+        notes.append(
+            f"{discarded} unsent draft{'s' * (discarded != 1)} no longer "
+            f"{'apply' if discarded != 1 else 'applies'} and "
+            f"{'were' if discarded != 1 else 'was'} discarded."
+        )
+    if brokers is not None:
+        notes.append(
+            "1 broker is on your list."
+            if brokers == 1
+            else f"{brokers:,} brokers are on your list."
+        )
+    if problem:
+        notes.append(problem)
+    if regions.region(profile):
+        notes.append(results.REGIONAL)
+    if profile["place"] == "california":
+        notes.append(person.DROP_TIP)
+    return notes
+
+
 def save(values: dict[str, Any]) -> dict[str, Any]:
     with core.person():
         state = storage.load()
         old: dict[str, Any] = dict(state.get("profile") or {})
-        if old and values["setup"]:
-            raise Unavailable("This profile was already set up. Reload the page.", 409)
-        if not old and not values["accept_policy"]:
-            raise Unavailable("Accept the f-ck_data_brokers policy to continue.", 400)
-        locked = bool(old) and _locked()
-        if locked:
-            if values["email"].lower() != str(old.get("email", "")).lower():
-                raise Unavailable(LOCKED, 409)
-            values = {**values, "email": old["email"]}
+        values, locked = _checked(old, values)
         profile = _apply(state, values)
         before = len(state["requests"])
         try:
@@ -159,34 +193,9 @@ def save(values: dict[str, Any]) -> dict[str, Any]:
             if brokers is not None:
                 storage.save(state)
 
-        notes: list[str] = []
-        if rewritten:
-            count = len(rewritten)
-            notes.append(
-                f"{count} unsent request{'s' * (count != 1)} now "
-                f"{'carry' if count != 1 else 'carries'} these details."
-            )
-        if discarded:
-            notes.append(
-                f"{discarded} unsent draft{'s' * (discarded != 1)} no longer "
-                f"{'apply' if discarded != 1 else 'applies'} and "
-                f"{'were' if discarded != 1 else 'was'} discarded."
-            )
-        if brokers is not None:
-            notes.append(
-                "1 broker is on your list."
-                if brokers == 1
-                else f"{brokers:,} brokers are on your list."
-            )
-        if problem_text:
-            notes.append(problem_text)
-        if regions.region(profile):
-            notes.append(results.REGIONAL)
-        if profile["place"] == "california":
-            notes.append(person.DROP_TIP)
         return {
             **_view(profile, locked),
             "message": "Profile saved." if old else "Profile set up.",
             "rewritten": len(rewritten),
-            "notes": notes,
+            "notes": _notes(profile, len(rewritten), discarded, brokers, problem_text),
         }

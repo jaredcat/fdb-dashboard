@@ -41,6 +41,21 @@ def _group(state: dict[str, Any], request: dict[str, Any]) -> str:
     return STATES.get(request["state"], ORDER[0])
 
 
+def _changes(state: dict[str, Any], previous: dict[str, Any] | None) -> dict[str, int]:
+    words = tracker.request_states(state)
+    changes: dict[str, int] = {}
+    cutoff = datetime.date.today() - datetime.timedelta(days=7)
+    for ref, request in state["requests"].items():
+        if previous is not None:
+            changed = previous.get(ref) != request.get("state")
+        else:
+            changed = any(line[:10] >= cutoff.isoformat() for line in request.get("log", []))
+        if changed:
+            word = words.get(ref, str(request["state"]))
+            changes[word] = changes.get(word, 0) + 1
+    return changes
+
+
 def render(
     state: dict[str, Any],
     data: dict[str, Any],
@@ -57,18 +72,8 @@ def render(
         intro = f"{count} actions currently need your attention."
     else:
         intro = "No manual actions are currently needed."
-    words = tracker.request_states(state)
     previous = data.get("snapshot")
-    changes: dict[str, int] = {}
-    cutoff = datetime.date.today() - datetime.timedelta(days=7)
-    for ref, request in state["requests"].items():
-        if previous is not None:
-            changed = previous.get(ref) != request.get("state")
-        else:
-            changed = any(line[:10] >= cutoff.isoformat() for line in request.get("log", []))
-        if changed:
-            word = words.get(ref, str(request["state"]))
-            changes[word] = changes.get(word, 0) + 1
+    changes = _changes(state, previous)
     totals: dict[str, int] = dict.fromkeys(ORDER, 0)
     for request in state["requests"].values():
         totals[_group(state, request)] += 1

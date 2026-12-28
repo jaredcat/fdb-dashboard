@@ -2,6 +2,7 @@
 
 import datetime
 import time
+from dataclasses import dataclass
 from typing import Any
 
 from fuck_data_brokers import (
@@ -137,6 +138,39 @@ FORM_REPLIES = ("use_form", "click_link", "wants_details", "wants_id")
 OPEN = ("sent", "acknowledged", "answered")
 
 
+def _usable(state: dict[str, Any], request: dict[str, Any], broker: dict[str, Any]) -> bool:
+    if not broker or broker.get("left_out") or not regions.allowed(state, request):
+        return False
+    if request.get("sent_at"):
+        return True
+    return not (roster.apps_avoided(state) and roster.is_app(request["broker"]))
+
+
+def _form_problems(
+    state: dict[str, Any], request: dict[str, Any], messages: list[dict[str, Any]]
+) -> list[str]:
+    status = request.get("state", "")
+    if status == "form_blocked":
+        return ["retry"]
+    form = records.form_waiting(request)
+    involved = (
+        form
+        or request.get("via") == "form"
+        or bool(request.get("form_url"))
+        or any(m["kind"] in FORM_REPLIES for m in messages)
+    )
+    blocked = any(
+        m["ref"] == request["ref"] and m["label"] != "reminder" for m in state.get("mail", [])
+    )
+    if involved and not blocked and (form or (request.get("sent_at") and status in OPEN)):
+        return [
+            reason
+            for reason in ("broken", "details")
+            if "form_" + reason not in request.get("answers", [])
+        ]
+    return []
+
+
 def _commands(
     state: dict[str, Any],
     request: dict[str, Any],
@@ -146,40 +180,114 @@ def _commands(
     can_submit: bool,
 ) -> dict[str, Any]:
     """The request actions that apply now, mirroring upstream's own checks."""
-    ref, key, status = request["ref"], request["broker"], request.get("state", "")
-    skipped = key in state.get("skip", ())
-    sent = bool(request.get("sent_at"))
+    result: dict[str, Any] = {"sent": "", "submit": False, "noid": False, "formproblem": []}
+    if not _usable(state, request, broker):
+        return result
+    skipped = request["broker"] in state.get("skip", ())
     form = records.form_waiting(request)
     via_form = request.get("via") == "form"
-    usable = bool(broker) and not broker.get("left_out") and regions.allowed(state, request)
-    usable = usable and (sent or not (roster.apps_avoided(state) and roster.is_app(key)))
-    result: dict[str, Any] = {"sent": "", "submit": False, "noid": False, "formproblem": []}
-    if not usable:
-        return result
     if form:
         result["submit"] = not can_submit and not skipped
     elif len(queued) == 1:
         result["sent"] = queued[0]["id"]
-    result["noid"] = not skipped and (form or (via_form and status in OPEN))
-    if skipped:
-        return result
-    if status == "form_blocked":
-        result["formproblem"] = ["retry"]
-        return result
-    involved = (
-        form
-        or via_form
-        or bool(request.get("form_url"))
-        or any(m["kind"] in FORM_REPLIES for m in messages)
-    )
-    blocked = any(m["ref"] == ref and m["label"] != "reminder" for m in state.get("mail", []))
-    if involved and not blocked and (form or (sent and status in OPEN)):
-        result["formproblem"] = [
-            reason
-            for reason in ("broken", "details")
-            if "form_" + reason not in request.get("answers", [])
-        ]
+    result["noid"] = not skipped and (form or (via_form and request.get("state", "") in OPEN))
+    if not skipped:
+        result["formproblem"] = _form_problems(state, request, messages)
     return result
+
+
+def _status(
+    ref: str, request: dict[str, Any], messages: list[dict[str, Any]], words: dict[str, str]
+) -> tuple[str, str]:
+    status = request.get("state", "")
+    label: str = STATUS_WORDS.get(status) or words.get(ref, str(status))
+    if status == "draft":
+        label = "Form not submitted" if request.get("via") == "form" else "Email draft"
+    related = [
+        m
+        for m in messages
+        if m["ref"] == ref and m["kind"] in CLOSED and m["time"] >= (request.get("sent_at") or 0)
+    ]
+    if related and status not in ("done", "no_record"):
+        status = related[0]["kind"]
+        label = STATUS_WORDS[status]
+    return status, label
+
+
+def _category(
+    state: dict[str, Any],
+    request: dict[str, Any],
+    broker: dict[str, Any],
+    status: str,
+    acting: bool,
+    dismissed: bool,
+) -> str:
+    if acting:
+        return "action"
+    if status in CLOSED:
+        return "completed"
+    if dismissed or broker.get("left_out") or not regions.allowed(state, request):
+        return "dismissed"
+    return "draft" if status == "draft" else "waiting"
+
+
+@dataclass(frozen=True)
+class _Context:
+    state: dict[str, Any]
+    messages: list[dict[str, Any]]
+    queued: list[dict[str, Any]]
+    words: dict[str, str]
+    with_action: dict[str, dict[str, Any]]
+    dismissed: set[str]
+    skipped: set[str]
+    submittable: set[str]
+
+
+def _view(context: _Context, ref: str) -> dict[str, Any]:
+    state, messages = context.state, context.messages
+    request = state["requests"][ref]
+    broker = state.get("brokers", {}).get(request["broker"], {})
+    status, label = _status(ref, request, messages, context.words)
+    skipped = request["broker"] in context.skipped
+    action = context.with_action.get(ref)
+    category = _category(
+        state, request, broker, status, action is not None, ref in context.dismissed or skipped
+    )
+    form = digest.safe_url(formcheck.request_form(state, request))
+    note, withheld = formcheck.saved_check(state, request)
+    if action is not None and action["form"]:
+        form = action["form"]
+    own = [m for m in messages if m["ref"] == ref]
+    mine = [item for item in context.queued if item["ref"] == ref]
+    submittable = ref in context.submittable
+    filling = (
+        category not in ("dismissed", "completed")
+        and (submittable or records.form_waiting(request))
+        and regions.allowed(state, request)
+    )
+    return {
+        "ref": ref,
+        "broker": digest.clean(broker.get("name") or request["broker"]),
+        "website": digest.safe_url(addresses.web_address(broker.get("website", ""))),
+        "status": status,
+        "status_label": label[:1].upper() + label[1:],
+        "category": category,
+        "sent_at": request.get("sent_at"),
+        "due_at": request.get("due_at"),
+        "via": request.get("via") or "email",
+        "form": form,
+        "form_note": results.plain(note),
+        "form_help": brokers.form_help(state, request, withheld) if filling else None,
+        "subject": request.get("subject", ""),
+        "body": "" if withheld else request.get("body", ""),
+        "history": _history(state, request, messages),
+        "messages": own,
+        "to": broker.get("email", ""),
+        "their_ref": request.get("their_ref", ""),
+        "skipped": skipped,
+        "queued": len(mine),
+        "commands": _commands(state, request, broker, mine, own, submittable),
+    }
 
 
 def build(state: dict[str, Any], data: dict[str, Any]) -> dict[str, Any]:
@@ -189,81 +297,18 @@ def build(state: dict[str, Any], data: dict[str, Any]) -> dict[str, Any]:
     digest.build(state, data, structured=collected)
     active = [a for a in collected if not a["dismissed"]]
     hidden = [a for a in collected if a["dismissed"] and not _submitted_mail(state, a["key"])]
-    with_action = {a["ref"]: a for a in active if a["ref"]}
-    dismissed_refs = {a["ref"] for a in hidden if a["ref"]}
-    words = tracker.request_states(state)
-    skipped = set(state.get("skip", ()))
     queued = outbox.listing(state)
-    submittable = {a["ref"] for a in active if a["can_submit"]}
-
-    requests: list[dict[str, Any]] = []
-    for ref, request in state["requests"].items():
-        broker = state.get("brokers", {}).get(request["broker"], {})
-        status = request.get("state", "")
-        label: str = STATUS_WORDS.get(status) or words.get(ref, str(status))
-        if status == "draft":
-            label = "Form not submitted" if request.get("via") == "form" else "Email draft"
-        related = [
-            m
-            for m in messages
-            if m["ref"] == ref
-            and m["kind"] in CLOSED
-            and m["time"] >= (request.get("sent_at") or 0)
-        ]
-        if related and status not in ("done", "no_record"):
-            status = related[0]["kind"]
-            label = STATUS_WORDS[status]
-        if ref in with_action:
-            category = "action"
-        elif status in CLOSED:
-            category = "completed"
-        elif (
-            ref in dismissed_refs
-            or request["broker"] in skipped
-            or broker.get("left_out")
-            or not regions.allowed(state, request)
-        ):
-            category = "dismissed"
-        elif status == "draft":
-            category = "draft"
-        else:
-            category = "waiting"
-        form = digest.safe_url(formcheck.request_form(state, request))
-        note, withheld = formcheck.saved_check(state, request)
-        if ref in with_action and with_action[ref]["form"]:
-            form = with_action[ref]["form"]
-        own = [m for m in messages if m["ref"] == ref]
-        mine = [item for item in queued if item["ref"] == ref]
-        filling = (
-            category not in ("dismissed", "completed")
-            and (ref in submittable or records.form_waiting(request))
-            and regions.allowed(state, request)
-        )
-        requests.append(
-            {
-                "ref": ref,
-                "broker": digest.clean(broker.get("name") or request["broker"]),
-                "website": digest.safe_url(addresses.web_address(broker.get("website", ""))),
-                "status": status,
-                "status_label": label[:1].upper() + label[1:],
-                "category": category,
-                "sent_at": request.get("sent_at"),
-                "due_at": request.get("due_at"),
-                "via": request.get("via") or "email",
-                "form": form,
-                "form_note": results.plain(note),
-                "form_help": brokers.form_help(state, request, withheld) if filling else None,
-                "subject": request.get("subject", ""),
-                "body": "" if withheld else request.get("body", ""),
-                "history": _history(state, request, messages),
-                "messages": own,
-                "to": broker.get("email", ""),
-                "their_ref": request.get("their_ref", ""),
-                "skipped": request["broker"] in skipped,
-                "queued": len(mine),
-                "commands": _commands(state, request, broker, mine, own, ref in submittable),
-            }
-        )
+    context = _Context(
+        state=state,
+        messages=messages,
+        queued=queued,
+        words=tracker.request_states(state),
+        with_action={a["ref"]: a for a in active if a["ref"]},
+        dismissed={a["ref"] for a in hidden if a["ref"]},
+        skipped=set(state.get("skip", ())),
+        submittable={a["ref"] for a in active if a["can_submit"]},
+    )
+    requests = [_view(context, ref) for ref in state["requests"]]
 
     counts = {
         name: sum(1 for r in requests if r["category"] == name)

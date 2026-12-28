@@ -11,7 +11,7 @@ import threading
 from collections.abc import Generator
 from email.message import Message
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 from fuck_data_brokers import errors, mailsettings, storage, vault
 
@@ -28,6 +28,14 @@ class Unavailable(Exception):  # noqa: N818 - reads as the HTTP status
     def __init__(self, message: str, status: int = 410) -> None:
         super().__init__(message)
         self.status = status
+
+    @classmethod
+    def invalid(cls) -> Self:
+        return cls("Invalid request.", 400)
+
+    @classmethod
+    def not_found(cls) -> Self:
+        return cls("Not found.", 404)
 
 
 def cookie(headers: Message, name: str) -> str:

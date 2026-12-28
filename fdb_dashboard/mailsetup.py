@@ -115,7 +115,7 @@ def callback_base(public: str, host: str) -> str:
             return f"{parsed.scheme}://{parsed.netloc}"
         return ""
     if re.fullmatch(r"(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?", host):
-        return "http://" + host
+        return "http://" + host  # NOSONAR(S5332) - only this computer
     return ""
 
 
@@ -208,6 +208,12 @@ def _writable() -> None:
         raise Unavailable("This mailbox is configured by the server.", 409)
 
 
+def _replaceable(transport: str) -> None:
+    saved, broken = _saved()
+    if broken or (saved and saved.get("transport") != transport):
+        raise Unavailable("Disconnect the current mailbox first.", 409)
+
+
 def _store(settings: dict[str, Any], credential: str) -> None:
     try:
         mailsettings.save(settings, credential)
@@ -269,7 +275,7 @@ def start(flows: Flows, slug: str, owner: str, base: str, body: dict[str, Any]) 
     """The provider's sign-in address and the value of the cookie that binds this browser."""
     provider = body.get("provider")
     if set(body) != {"provider"} or provider not in ("gmail", "graph"):
-        raise Unavailable("Invalid request.", 400)
+        raise Unavailable.invalid()
     with core.person():
         _writable()
         profile = _profile()
@@ -278,9 +284,7 @@ def start(flows: Flows, slug: str, owner: str, base: str, body: dict[str, Any]) 
             raise Unavailable(f"{NAMES[provider]} sign-in is not set up on this server.", 400)
         if not base:
             raise Unavailable("Set FDB_DASHBOARD_URL to an HTTPS address first.", 400)
-        settings, broken = _saved()
-        if broken or (settings and settings.get("transport") != provider):
-            raise Unavailable("Disconnect the current mailbox first.", 409)
+        _replaceable(provider)
     flow = Flow(
         provider=provider,
         slug=slug,
@@ -405,11 +409,11 @@ def _check_host(options: dict[str, Any], protocol: str) -> list[str]:
         ) from None
 
 
-def _socket(addresses: list[str], port: int) -> socket.socket:
+def _socket(addresses: list[str], port: int, timeout: float | None) -> socket.socket:
     problem: OSError = OSError("No address.")
     for address in addresses:
         try:
-            return socket.create_connection((address, port), WAIT)
+            return socket.create_connection((address, port), timeout or WAIT)
         except OSError as error:
             problem = error
     raise problem
@@ -421,11 +425,11 @@ def _test_smtp(options: dict[str, Any], addresses: list[str], password: str) -> 
 
     class Plain(smtplib.SMTP):
         def _get_socket(self, host: str, port: int, timeout: float) -> socket.socket:
-            return _socket(addresses, port)
+            return _socket(addresses, port, timeout)
 
     class Implicit(smtplib.SMTP_SSL):
         def _get_socket(self, host: str, port: int, timeout: float) -> socket.socket:
-            return context.wrap_socket(_socket(addresses, port), server_hostname=host)
+            return context.wrap_socket(_socket(addresses, port, timeout), server_hostname=host)
 
     kind = Implicit if options["implicit"] else Plain
     try:
@@ -449,11 +453,13 @@ def _test_imap(options: dict[str, Any], addresses: list[str], password: str) -> 
 
     class Plain(imaplib.IMAP4):
         def _create_socket(self, timeout: float | None) -> socket.socket:
-            return _socket(addresses, self.port)
+            return _socket(addresses, self.port, timeout)
 
     class Implicit(imaplib.IMAP4_SSL):
         def _create_socket(self, timeout: float | None) -> socket.socket:
-            return context.wrap_socket(_socket(addresses, self.port), server_hostname=self.host)
+            return context.wrap_socket(
+                _socket(addresses, self.port, timeout), server_hostname=self.host
+            )
 
     try:
         with (Implicit if options["implicit"] else Plain)(host, port, timeout=WAIT) as box:
@@ -478,12 +484,12 @@ def _test_imap(options: dict[str, Any], addresses: list[str], password: str) -> 
 
 def check_smtp(body: dict[str, Any]) -> dict[str, str]:
     if set(body) - set(SMTP_FIELDS):
-        raise Unavailable("Invalid request.", 400)
+        raise Unavailable.invalid()
     values: dict[str, str] = {}
     for key in SMTP_FIELDS:
         value = body.get(key, "")
         if not isinstance(value, str) or len(value) > 500 or re.search(r"[\r\n\0]", value):
-            raise Unavailable("Invalid request.", 400)
+            raise Unavailable.invalid()
         values[key] = value if key.endswith("password") else value.strip()
     for protocol in ("smtp", "imap"):
         if not values[f"{protocol}_server"]:
@@ -499,9 +505,7 @@ def prepare_smtp(values: dict[str, str]) -> tuple[dict[str, Any], dict[str, dict
     with core.person():
         _writable()
         profile = _profile()
-        saved, broken = _saved()
-        if broken or (saved and saved.get("transport") != "smtp"):
-            raise Unavailable("Disconnect the current mailbox first.", 409)
+        _replaceable("smtp")
         settings: dict[str, Any] = {"email": profile["email"], "transport": "smtp"}
         options: dict[str, dict[str, Any]] = {}
         for protocol in ("SMTP", "IMAP"):
@@ -537,9 +541,7 @@ def save_smtp(settings: dict[str, Any], credential: str, base: str) -> dict[str,
         _writable()
         if _profile()["email"] != settings["email"]:
             raise Unavailable("The profile's email changed. Try again.", 409)
-        saved, broken = _saved()
-        if broken or (saved and saved.get("transport") != "smtp"):
-            raise Unavailable("Disconnect the current mailbox first.", 409)
+        _replaceable("smtp")
         _store(settings, credential)
         return {**status(base), "message": "Mailbox connected."}
 

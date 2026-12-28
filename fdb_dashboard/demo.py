@@ -10,6 +10,10 @@ from fuck_data_brokers import storage
 
 from . import core
 
+REGISTRY, REPORT = "Demo registry", "Demo report"
+PRIVACY = "/privacy"
+DAY = 86400
+
 EXAMPLES = (
     ("Northstar Records", "draft", None),
     ("Bluebird Directory", "sent", "use_form"),
@@ -52,6 +56,136 @@ def _day(stamp: float) -> str:
     return datetime.datetime.fromtimestamp(stamp, datetime.UTC).date().isoformat()
 
 
+def _request(
+    ref: str, broker: str, status: str, name: str, sent: float | None, log: list[str]
+) -> dict[str, Any]:
+    return {
+        "ref": ref,
+        "broker": broker,
+        "law": "ccpa",
+        "state": status,
+        "subject": f"Request to delete personal information [{ref}]",
+        "body": f"Please delete the personal information you hold about {name} and stop selling or sharing it.",
+        "sent_at": sent,
+        "due_at": sent + 45 * DAY if sent else None,
+        "answers": [],
+        "log": log,
+        "sent_ids": [],
+    }
+
+
+def _example(
+    i: int,
+    name: str,
+    now: float,
+    brokers: dict[str, dict[str, Any]],
+    requests: dict[str, dict[str, Any]],
+    messages: dict[str, dict[str, Any]],
+) -> None:
+    company, status, kind = EXAMPLES[i]
+    number = i + 1
+    key = f"demo-{number}"
+    site = f"https://broker{number}.example.com"
+    address = f"privacy@broker{number}.example.com"
+    brokers[key] = {
+        "name": company,
+        "email": "" if status == "draft" else address,
+        "website": site,
+        "rights_url": site + PRIVACY,
+        "source": REGISTRY if number % 2 else REPORT,
+    }
+    ref = f"req-{number:08x}"
+    sent = None if status == "draft" else now - (i + 2) * DAY
+    log = [f"{_day(now - (i + 3) * DAY)}  Request prepared."]
+    if sent:
+        log.append(f"{_day(sent)}  Sent.")
+    requests[ref] = _request(ref, key, status, name, sent, log)
+    if status == "draft":
+        requests[ref]["via"] = "form"
+    if kind and sent:
+        messages[f"mail-{number:08x}"] = {
+            "ref": ref,
+            "unmatched": False,
+            "sender": address,
+            "subject": f"Your privacy request [{ref}]",
+            "message_id": f"<demo-{number}@example.com>",
+            "time": sent + DAY,
+            "kind": kind,
+            "form": site + PRIVACY if kind == "use_form" else "",
+        }
+
+
+def _pending(
+    number: int,
+    sent: float | None,
+    name: str,
+    now: float,
+    requests: dict[str, dict[str, Any]],
+) -> list[dict[str, str]]:
+    ref, key = f"req-{number:08x}", f"demo-{number}"
+    log = [f"{_day((sent or now) - DAY)}  Request prepared."]
+    request = _request(ref, key, "sent" if sent else "draft", name, sent, log)
+    requests[ref] = request
+    if not sent:
+        request.update(sent_at=0, due_at=0)
+        return []
+    log += [f"{_day(sent)}  Sent.", f"{_day(now)}  Reminder written."]
+    request["reminded"] = now
+    return [
+        {
+            "ref": ref,
+            "label": "reminder",
+            "subject": "Reminder: " + request["subject"],
+            "body": f"I have not had a reply to my request to delete the personal information you hold about {name}.",
+        }
+    ]
+
+
+def _extras(
+    name: str,
+    now: float,
+    data: dict[str, Any],
+    brokers: dict[str, dict[str, Any]],
+    requests: dict[str, dict[str, Any]],
+    mail: list[dict[str, str]],
+) -> None:
+    data["dismissed"] = ["mail-0000000a"]
+    requests["req-00000005"]["their_ref"] = "MA-48213"
+    for number, company, sent in (
+        (11, "Larkspur Listings", None),
+        (12, "Tidewater Trace", now - 50 * DAY),
+    ):
+        brokers[f"demo-{number}"] = {
+            "name": company,
+            "email": f"privacy@broker{number}.example.com",
+            "website": f"https://broker{number}.example.com",
+            "source": REGISTRY if number == 12 else REPORT,
+        }
+        mail.extend(_pending(number, sent, name, now, requests))
+    for key, company, extra in (
+        ("demo-13", "Meadow Profiles", {"source": REGISTRY}),
+        ("demo-14", "Quarry Finder", {"source": REPORT, "email": ""}),
+        ("demo-15", "Beacon Leads", {"source": REPORT, "business": True}),
+        (
+            "app-demo",
+            "Firefly Social",
+            {
+                "source": "Demo platform",
+                "export_url": "https://app-demo.example.com/download",
+                "delete_url": "https://app-demo.example.com/delete",
+            },
+        ),
+    ):
+        site = f"https://{key}.example.com"
+        brokers[key] = {
+            "name": company,
+            "email": f"privacy@{key}.example.com",
+            "website": site,
+            "rights_url": site + PRIVACY,
+            **extra,
+        }
+
+
 def seed(root: str) -> dict[str, dict[str, Any]]:
     """Create two people under root and return the people configuration."""
     now = time.time()
@@ -74,111 +208,11 @@ def seed(root: str) -> dict[str, dict[str, Any]]:
         requests: dict[str, dict[str, Any]] = {}
         messages: dict[str, dict[str, Any]] = {}
         for i in chosen:
-            company, status, kind = EXAMPLES[i]
-            number = i + 1
-            site = f"https://broker{number}.example.com"
-            brokers[f"demo-{number}"] = {
-                "name": company,
-                "email": "" if status == "draft" else f"privacy@broker{number}.example.com",
-                "website": site,
-                "rights_url": site + "/privacy",
-                "source": "Demo registry" if number % 2 else "Demo report",
-            }
-            ref = f"req-{number:08x}"
-            sent = None if status == "draft" else now - (i + 2) * 86400
-            log = [f"{_day(now - (i + 3) * 86400)}  Request prepared."]
-            if sent:
-                log.append(f"{_day(sent)}  Sent.")
-            requests[ref] = {
-                "ref": ref,
-                "broker": f"demo-{number}",
-                "law": "ccpa",
-                "state": status,
-                "subject": f"Request to delete personal information [{ref}]",
-                "body": f"Please delete the personal information you hold about {name} and stop selling or sharing it.",
-                "sent_at": sent,
-                "due_at": sent + 45 * 86400 if sent else None,
-                "answers": [],
-                "log": log,
-                "sent_ids": [],
-            }
-            if status == "draft":
-                requests[ref]["via"] = "form"
-            if kind and sent:
-                messages[f"mail-{number:08x}"] = {
-                    "ref": ref,
-                    "unmatched": False,
-                    "sender": f"privacy@broker{number}.example.com",
-                    "subject": f"Your privacy request [{ref}]",
-                    "message_id": f"<demo-{number}@example.com>",
-                    "time": sent + 86400,
-                    "kind": kind,
-                    "form": site + "/privacy" if kind == "use_form" else "",
-                }
+            _example(i, name, now, brokers, requests, messages)
         data: dict[str, Any] = {"messages": messages, "last_scan": now}
         mail: list[dict[str, str]] = []
         if slug == "john":
-            data["dismissed"] = ["mail-0000000a"]
-            requests["req-00000005"]["their_ref"] = "MA-48213"
-            for number, company, sent in (
-                (11, "Larkspur Listings", None),
-                (12, "Tidewater Trace", now - 50 * 86400),
-            ):
-                ref, key = f"req-{number:08x}", f"demo-{number}"
-                brokers[key] = {
-                    "name": company,
-                    "email": f"privacy@broker{number}.example.com",
-                    "website": f"https://broker{number}.example.com",
-                    "source": "Demo registry" if number == 12 else "Demo report",
-                }
-                subject = f"Request to delete personal information [{ref}]"
-                log = [f"{_day((sent or now) - 86400)}  Request prepared."]
-                if sent:
-                    log += [f"{_day(sent)}  Sent.", f"{_day(now)}  Reminder written."]
-                    mail.append(
-                        {
-                            "ref": ref,
-                            "label": "reminder",
-                            "subject": "Reminder: " + subject,
-                            "body": f"I have not had a reply to my request to delete the personal information you hold about {name}.",
-                        }
-                    )
-                requests[ref] = {
-                    "ref": ref,
-                    "broker": key,
-                    "law": "ccpa",
-                    "state": "sent" if sent else "draft",
-                    "subject": subject,
-                    "body": f"Please delete the personal information you hold about {name} and stop selling or sharing it.",
-                    "sent_at": sent or 0,
-                    "due_at": sent + 45 * 86400 if sent else 0,
-                    "answers": [],
-                    "log": log,
-                    "sent_ids": [],
-                    **({"reminded": now} if sent else {}),
-                }
-            for key, company, extra in (
-                ("demo-13", "Meadow Profiles", {"source": "Demo registry"}),
-                ("demo-14", "Quarry Finder", {"source": "Demo report", "email": ""}),
-                ("demo-15", "Beacon Leads", {"source": "Demo report", "business": True}),
-                (
-                    "app-demo",
-                    "Firefly Social",
-                    {
-                        "source": "Demo platform",
-                        "export_url": "https://app-demo.example.com/download",
-                        "delete_url": "https://app-demo.example.com/delete",
-                    },
-                ),
-            ):
-                site = f"https://{key}.example.com"
-                brokers[key] = {
-                    "name": company,
-                    "email": f"privacy@{key}.example.com",
-                    "website": site,
-                    "rights_url": site + "/privacy",
-                    **extra,
-                }
+            _extras(name, now, data, brokers, requests, mail)
         with core.person(home, shared=True):
             state = storage.load()
             state.update(profile=profile, brokers=brokers, requests=requests, mail=mail)

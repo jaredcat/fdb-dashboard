@@ -48,24 +48,24 @@ def _changing(server: "Server") -> Generator[None]:
 
 def _only(body: dict[str, Any], *names: str) -> None:
     if set(body) - set(names):
-        raise Unavailable("Invalid request.", 400)
+        raise Unavailable.invalid()
 
 
 def _text(body: dict[str, Any], name: str, most: int = 200) -> str:
     value = body.get(name, "")
     if not isinstance(value, str) or len(value) > most or re.search(r"[\x00-\x1f\x7f]", value):
-        raise Unavailable("Invalid request.", 400)
+        raise Unavailable.invalid()
     return value.strip()
 
 
 def _names(body: dict[str, Any], name: str) -> list[str]:
     value = body.get(name, [])
     if not isinstance(value, list) or len(cast("list[object]", value)) > 50:
-        raise Unavailable("Invalid request.", 400)
+        raise Unavailable.invalid()
     found: list[str] = []
     for item in cast("list[object]", value):
         if not isinstance(item, str) or not item.strip() or len(item) > 200:
-            raise Unavailable("Invalid request.", 400)
+            raise Unavailable.invalid()
         found.append(item.strip())
     if "*" in found:
         raise Unavailable("Name each user or group. * is not accepted here.", 400)
@@ -296,28 +296,35 @@ def save_oauth_client(server: "Server", body: dict[str, Any], base: str) -> dict
     provider, client_id = _text(body, "provider"), _text(body, "client_id")
     secret, tenant = _text(body, "client_secret"), _text(body, "tenant")
     if provider not in VARIABLES:
-        raise Unavailable("Invalid request.", 400)
+        raise Unavailable.invalid()
     if _environment(provider):
         raise Unavailable("This client is set by the server's environment.", 409)
     with _changing(server):
         instance = config.read(config.INSTANCE)
         clients: dict[str, Any] = dict(instance.get("oauth", {}))
-        old = clients.get(provider, {})
         if not client_id:
             clients.pop(provider, None)
         elif provider == "gmail":
-            if not GMAIL_ID.fullmatch(client_id):
-                raise Unavailable("A Google client ID ends in .apps.googleusercontent.com.", 400)
-            if not secret and old.get("client_id") == client_id:
-                secret = old["client_secret"]
-            if not secret:
-                raise Unavailable("Enter the client secret.", 400)
-            clients[provider] = {"client_id": client_id, "client_secret": secret}
+            clients[provider] = _gmail_client(client_id, secret, clients.get(provider, {}))
         else:
-            if not GRAPH_ID.fullmatch(client_id):
-                raise Unavailable("Enter the Application (client) ID from Microsoft Entra.", 400)
-            if tenant and not mailsetup.TENANT.fullmatch(tenant):
-                raise Unavailable("Enter a tenant ID or domain, or leave it empty.", 400)
-            clients[provider] = {"client_id": client_id, "tenant": tenant or "common"}
+            clients[provider] = _graph_client(client_id, tenant)
         config.write(config.INSTANCE, {**instance, "oauth": clients})
     return oauth_clients(base)
+
+
+def _gmail_client(client_id: str, secret: str, old: dict[str, Any]) -> dict[str, Any]:
+    if not GMAIL_ID.fullmatch(client_id):
+        raise Unavailable("A Google client ID ends in .apps.googleusercontent.com.", 400)
+    if not secret and old.get("client_id") == client_id:
+        secret = old["client_secret"]
+    if not secret:
+        raise Unavailable("Enter the client secret.", 400)
+    return {"client_id": client_id, "client_secret": secret}
+
+
+def _graph_client(client_id: str, tenant: str) -> dict[str, str]:
+    if not GRAPH_ID.fullmatch(client_id):
+        raise Unavailable("Enter the Application (client) ID from Microsoft Entra.", 400)
+    if tenant and not mailsetup.TENANT.fullmatch(tenant):
+        raise Unavailable("Enter a tenant ID or domain, or leave it empty.", 400)
+    return {"client_id": client_id, "tenant": tenant or "common"}

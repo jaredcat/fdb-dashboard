@@ -105,7 +105,7 @@ def _with_query(url: str, params: dict[str, str]) -> str:
 def _strings(value: object) -> list[str]:
     if not isinstance(value, list):
         return []
-    return [item for item in cast("list[object]", value) if isinstance(item, str)]
+    return [item for item in cast(list[object], value) if isinstance(item, str)]
 
 
 def _fetch(url: str, form: dict[str, str] | None = None, auth: str = "") -> dict[str, Any]:
@@ -119,7 +119,7 @@ def _fetch(url: str, form: dict[str, str] | None = None, auth: str = "") -> dict
     request = urllib.request.Request(url, data=data, headers=headers)  # noqa: S310 - checked scheme
     try:
         with _opener.open(request, timeout=TIMEOUT) as response:
-            raw = cast("bytes", response.read(LIMIT + 1))
+            raw = cast(bytes, response.read(LIMIT + 1))
     except urllib.error.HTTPError as error:
         error.close()
         code = "unavailable" if error.code >= 500 else "failed"
@@ -134,7 +134,7 @@ def _fetch(url: str, form: dict[str, str] | None = None, auth: str = "") -> dict
         raise SignInError("failed", "provider response is not JSON") from None
     if not isinstance(body, dict):
         raise SignInError("failed", "provider response is not an object")
-    return cast("dict[str, Any]", body)
+    return cast(dict[str, Any], body)
 
 
 def _same(left: object, right: str) -> bool:
@@ -252,7 +252,7 @@ class Provider:
             flow = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
         except (ValueError, TypeError):
             return None
-        return cast("dict[str, Any]", flow) if flow["expires"] > time.time() else None
+        return cast(dict[str, Any], flow) if flow["expires"] > time.time() else None
 
     def _scope(self, metadata: dict[str, Any]) -> str:
         scopes = list(self.scopes)
@@ -351,10 +351,10 @@ class Provider:
         if not isinstance(found, list):
             raise SignInError("failed", "invalid signing key set")
         keys: list[TrustedKey] = []
-        for item in cast("list[object]", found):
+        for item in cast(list[object], found):
             if not isinstance(item, dict):
                 continue
-            key = cast("dict[str, Any]", item)
+            key = cast(dict[str, Any], item)
             if key.get("use", "sig") != "sig":
                 continue
             for alg, kind in ASYMMETRIC.items():
@@ -398,7 +398,7 @@ class Provider:
         if not _same(claims.get("nonce"), nonce):
             raise SignInError("failed", "nonce mismatch")
         audience = claims["aud"]
-        several = isinstance(audience, list) and len(cast("list[object]", audience)) > 1
+        several = isinstance(audience, list) and len(cast(list[object], audience)) > 1
         if ("azp" in claims or several) and claims.get("azp") != self.client_id:
             raise SignInError("failed", "authorized party mismatch")
         return claims
