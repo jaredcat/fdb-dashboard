@@ -3,15 +3,117 @@
 import json
 import os
 import re
+import tempfile
 from pathlib import Path
 from typing import Any, cast
 
+from fuck_data_brokers import storage
+
 RESERVED = {"api", "assets", "login", "logout", "health", "actions", "favicon.ico", "internal"}
+# Pages of the web app that exist only with a config directory.
+PAGES = {"admin", "invite"}
+SLUG = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
+PEOPLE, USERS, INVITES, INSTANCE = "people.json", "users.json", "invites.json", "instance.json"
+
+
+def directory() -> Path | None:
+    """The writable config directory, which turns on setup in the browser."""
+    raw = os.environ.get("FDB_DASHBOARD_CONFIG_DIR", "").strip()
+    if not raw or os.environ.get("FDB_DASHBOARD_DEMO") == "1":
+        return None
+    path = Path(raw)
+    if not path.is_absolute():
+        raise ValueError("FDB_DASHBOARD_CONFIG_DIR must be an absolute path.")
+    return path
+
+
+def managed() -> bool:
+    return directory() is not None
+
+
+def data_directory() -> Path:
+    raw = os.environ.get("FDB_DASHBOARD_DATA_DIR", "").strip()
+    if not raw or not Path(raw).is_absolute():
+        raise ValueError("Set FDB_DASHBOARD_DATA_DIR to an absolute path for new people's data.")
+    return Path(raw)
+
+
+def prepare() -> None:
+    """Check the config and data directories before the server relies on them."""
+    path = directory()
+    if not path:
+        return
+    data = data_directory()
+    try:
+        path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    except OSError:
+        raise ValueError(f"The config directory {path} could not be created.") from None
+    if not os.access(path, os.R_OK | os.W_OK | os.X_OK):
+        raise ValueError(f"The config directory {path} must be writable by user {os.geteuid()}.")
+    _check_ownership(data)
+    for name in (PEOPLE, USERS, INVITES, INSTANCE):
+        read(name)
+
+
+def _check_ownership(data: Path) -> None:
+    """fuck-data-brokers only opens folders owned by the user it runs as.
+
+    Docker on a Mac can show new folders as owned by someone else, even when
+    they are writable, so make one and look.
+    """
+    user = os.geteuid()
+    try:
+        data.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix=".check-", dir=data) as made:
+            owner = Path(made).stat().st_uid
+    except OSError:
+        raise ValueError(f"The data directory {data} must be writable by user {user}.") from None
+    if owner != user:
+        raise ValueError(
+            f"Folders made in the data directory {data} belong to user {owner}, but the dashboard "
+            f"runs as user {user}. Run it as user {owner}. With Docker Compose, set FDB_UID={owner}."
+        )
+
+
+def read(name: str) -> dict[str, Any]:
+    path = directory()
+    if not path:
+        return {}
+    try:
+        data = json.loads((path / name).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except ValueError:
+        raise ValueError(f"{name} in the config directory is not valid JSON.") from None
+    if not isinstance(data, dict):
+        raise ValueError(f"{name} in the config directory must hold a JSON object.")
+    return cast("dict[str, Any]", data)
+
+
+def write(name: str, value: dict[str, Any]) -> None:
+    """Replace a config file in one step, readable only by this user."""
+    path = directory()
+    if not path:
+        raise ValueError("FDB_DASHBOARD_CONFIG_DIR is not set.")
+    with storage.private_output(path / name) as out:
+        out.write(json.dumps(value, indent=2).encode() + b"\n")
+
+
+def oauth_client(provider: str) -> dict[str, str]:
+    """The mailbox sign-in client an admin saved, if any."""
+    return cast("dict[str, str]", read(INSTANCE).get("oauth", {}).get(provider, {}))
 
 
 def people() -> dict[str, dict[str, Any]]:
     path = os.environ.get("FDB_DASHBOARD_CONFIG")
     raw = os.environ.get("FDB_DASHBOARD_PEOPLE")
+    if managed():
+        if path or raw:
+            raise ValueError(
+                "FDB_DASHBOARD_CONFIG_DIR replaces FDB_DASHBOARD_CONFIG and FDB_DASHBOARD_PEOPLE. "
+                "Move the people into people.json there and unset the others."
+            )
+        return parse(read(PEOPLE))
     if path:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
     elif raw:
@@ -21,14 +123,16 @@ def people() -> dict[str, dict[str, Any]]:
         data = {"me": {"home": home}}
     if not isinstance(data, dict) or not data:
         raise ValueError("Configure at least one person.")
+    return parse(cast("dict[str, Any]", data))
+
+
+def parse(data: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    # Without a config directory these names stay free for people who already use them.
+    reserved = RESERVED | PAGES if managed() else RESERVED
     result: dict[str, dict[str, Any]] = {}
     homes: set[str] = set()
-    for slug, entry in cast("dict[str, Any]", data).items():
-        if (
-            not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", slug)
-            or slug in RESERVED
-            or not isinstance(entry, dict)
-        ):
+    for slug, entry in data.items():
+        if not SLUG.fullmatch(slug) or slug in reserved or not isinstance(entry, dict):
             raise ValueError(f"Invalid person configuration: {slug}")
         entry = cast("dict[str, Any]", entry)
         home = entry.get("home")

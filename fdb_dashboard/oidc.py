@@ -1,6 +1,7 @@
 """OpenID Connect sign-in for authentik, Keycloak and other providers."""
 
 import base64
+import contextlib
 import hashlib
 import hmac
 import http.client
@@ -15,13 +16,12 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from email.message import Message
-from http.cookies import CookieError, SimpleCookie
 from pathlib import Path
 from typing import Any, cast
 
 import jwt
 
-from . import actions
+from . import actions, core
 
 FLOW_COOKIE = "fdb_oidc"
 FLOW_SECONDS = 600
@@ -43,6 +43,9 @@ ASYMMETRIC = {
     "ES512": "EC",
     "EdDSA": "OKP",
 }
+
+# A key and the only algorithm it may verify, so a token cannot choose either.
+TrustedKey = tuple[jwt.PyJWK | bytes, str]
 
 
 class SignInError(Exception):
@@ -175,11 +178,11 @@ class Provider:
         self.lock = threading.Lock()
         self._metadata: dict[str, Any] = {}
         self._metadata_at = 0.0
-        self._keys: list[dict[str, Any]] = []
+        self._keys: list[TrustedKey] = []
         self._keys_at = 0.0
 
     def back(self, path: str) -> str:
-        """Only a dashboard page, with at most a tab, may be returned to."""
+        """Only a dashboard page, with at most a view and tab, may be returned to."""
         try:
             parsed = urllib.parse.urlsplit(path)
         except ValueError:
@@ -188,10 +191,15 @@ class Provider:
             return "/"
         slug = parsed.path[1:]
         page = f"/{slug}" if slug in self.slugs else "/"
-        tab = urllib.parse.parse_qs(parsed.query).get("tab", [""])[0]
-        if tab.isascii() and tab.isalpha() and len(tab) <= 16:
-            return f"{page}?tab={tab}"
-        return page
+        query = urllib.parse.parse_qs(parsed.query)
+        kept = {
+            name: value
+            for name in ("view", "tab")
+            if (value := query.get(name, [""])[0]).isascii()
+            and value.isalpha()
+            and len(value) <= 16
+        }
+        return f"{page}?{urllib.parse.urlencode(kept)}" if kept else page
 
     def metadata(self) -> dict[str, Any]:
         with self.lock:
@@ -234,15 +242,15 @@ class Provider:
         )
 
     def flow(self, headers: Message) -> dict[str, Any] | None:
+        value = core.cookie(headers, FLOW_COOKIE)
+        if not value:
+            return None
         try:
-            morsel = SimpleCookie(headers.get("Cookie", "")).get(FLOW_COOKIE)
-            if not morsel:
-                return None
-            body, signature = morsel.value.split(".")
+            body, signature = value.split(".")
             if not _same(signature, self._sign(body)):
                 return None
             flow = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
-        except (CookieError, ValueError, TypeError):
+        except (ValueError, TypeError):
             return None
         return cast("dict[str, Any]", flow) if flow["expires"] > time.time() else None
 
@@ -331,67 +339,62 @@ class Provider:
             auth = f"Basic {base64.b64encode(pair.encode()).decode()}"
         return _fetch(metadata["token_endpoint"], form, auth)
 
-    def _signing_key(self, metadata: dict[str, Any], alg: str, kid: object) -> jwt.PyJWK:
+    def _signing_keys(self, metadata: dict[str, Any], refresh: bool) -> list[TrustedKey]:
         with self.lock:
-            age = time.monotonic() - self._keys_at
-            if not self._keys or age > CACHE_SECONDS:
+            limit = REFRESH_SECONDS if refresh else CACHE_SECONDS
+            if not self._keys_at or time.monotonic() - self._keys_at > limit:
                 self._load_keys(metadata)
-            key = self._find_key(alg, kid)
-            if key is None and time.monotonic() - self._keys_at > REFRESH_SECONDS:
-                self._load_keys(metadata)
-                key = self._find_key(alg, kid)
-        if key is None:
-            raise SignInError("failed", "no matching signing key")
-        try:
-            return jwt.PyJWK(cast("Any", key), algorithm=alg)
-        except (jwt.PyJWTError, ValueError, TypeError):
-            raise SignInError("failed", "unusable signing key") from None
+            return self._keys
 
     def _load_keys(self, metadata: dict[str, Any]) -> None:
-        keys = _fetch(metadata["jwks_uri"]).get("keys")
-        if not isinstance(keys, list):
+        found = _fetch(metadata["jwks_uri"]).get("keys")
+        if not isinstance(found, list):
             raise SignInError("failed", "invalid signing key set")
-        self._keys = [
-            cast("dict[str, Any]", key)
-            for key in cast("list[object]", keys)
-            if isinstance(key, dict)
-        ]
-        self._keys_at = time.monotonic()
+        keys: list[TrustedKey] = []
+        for item in cast("list[object]", found):
+            if not isinstance(item, dict):
+                continue
+            key = cast("dict[str, Any]", item)
+            if key.get("use", "sig") != "sig":
+                continue
+            for alg, kind in ASYMMETRIC.items():
+                if key.get("kty") != kind or key.get("alg", alg) != alg:
+                    continue
+                with contextlib.suppress(jwt.PyJWTError, ValueError, TypeError):
+                    keys.append((jwt.PyJWK(key, algorithm=alg), alg))
+        self._keys, self._keys_at = keys, time.monotonic()
 
-    def _find_key(self, alg: str, kid: object) -> dict[str, Any] | None:
-        matches = [
-            key
-            for key in self._keys
-            if key.get("kty") == ASYMMETRIC[alg]
-            and key.get("use", "sig") == "sig"
-            and key.get("alg", alg) == alg
-            and (kid is None or key.get("kid") == kid)
-        ]
-        return matches[0] if len(matches) == 1 else None
+    def _decode(
+        self, metadata: dict[str, Any], token: str, keys: list[TrustedKey]
+    ) -> dict[str, Any] | None:
+        """Return the claims if one of our trusted keys signed the token."""
+        for key, alg in keys:
+            try:
+                return jwt.decode(
+                    token,
+                    key,
+                    algorithms=[alg],
+                    audience=self.client_id,
+                    issuer=metadata["issuer"],
+                    leeway=LEEWAY,
+                    options={"require": ["exp", "iat", "iss", "aud", "sub"]},
+                )
+            except (jwt.InvalidSignatureError, jwt.InvalidAlgorithmError, jwt.InvalidKeyError):
+                continue
+        return None
 
     def _verify(self, metadata: dict[str, Any], token: str, nonce: str) -> dict[str, Any]:
+        # authentik signs with the client secret when no signing key is chosen.
+        shared: list[TrustedKey] = [(self.secret.encode(), "HS256")] if self.secret else []
         try:
-            header = jwt.get_unverified_header(token)
-            alg = header.get("alg")
-            key: jwt.PyJWK | bytes
-            if alg == "HS256" and self.secret:
-                # authentik signs with the client secret when no signing key is chosen.
-                key = self.secret.encode()
-            elif isinstance(alg, str) and alg in ASYMMETRIC:
-                key = self._signing_key(metadata, alg, header.get("kid"))
-            else:
-                raise SignInError("failed", "unsupported ID token algorithm")
-            claims = jwt.decode(
-                token,
-                key,
-                algorithms=[alg],
-                audience=self.client_id,
-                issuer=metadata["issuer"],
-                leeway=LEEWAY,
-                options={"require": ["exp", "iat", "iss", "aud", "sub"]},
-            )
+            claims = self._decode(metadata, token, shared)
+            for refresh in (False, True):
+                if claims is None:
+                    claims = self._decode(metadata, token, self._signing_keys(metadata, refresh))
         except (jwt.PyJWTError, ValueError, TypeError) as error:
             raise SignInError("failed", f"invalid ID token ({type(error).__name__})") from None
+        if claims is None:
+            raise SignInError("failed", "ID token is not signed by a trusted key")
         if not _same(claims.get("nonce"), nonce):
             raise SignInError("failed", "nonce mismatch")
         audience = claims["aud"]

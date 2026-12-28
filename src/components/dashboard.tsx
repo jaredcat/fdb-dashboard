@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 
 import { api, ApiError } from "../lib/api";
 import { authErrors } from "../lib/search";
+import { isSetupOpen, rememberSetup } from "../lib/setup";
 import type {
   Action,
   Dashboard,
@@ -15,8 +16,10 @@ import type {
   View,
 } from "../lib/types";
 import { tabs, views } from "../lib/types";
+import { Admin } from "./admin";
 import { Brokers } from "./brokers";
 import { CheckFormButton, FormHelp } from "./form-help";
+import { Bootstrap } from "./join";
 import { MailboxSettings, MailResultNotice } from "./mailbox";
 import { Modal } from "./modal";
 import { Outbox } from "./outbox";
@@ -24,6 +27,7 @@ import { ProfileForm, ProfileNotice } from "./settings";
 import { CopyButton, External, keyed, LinkedText, safe } from "./shared";
 import { ThemeToggle } from "./theme-toggle";
 import { CommandDialog, requestCommands, Tools, type Command } from "./tools";
+import { Wizard } from "./wizard";
 
 function LocalDate({
   value,
@@ -65,10 +69,12 @@ export function App({
   slug,
   initialTab = "action",
   view = "requests",
+  isAdminPage = false,
 }: Readonly<{
   slug: string;
   initialTab?: Tab;
   view?: View;
+  isAdminPage?: boolean;
 }>) {
   const navigate = useNavigate();
   const { mail } = useSearch({ strict: false });
@@ -101,6 +107,12 @@ export function App({
     }
   }, [navigate, onlyPerson, mail]);
 
+  const isEmptyAdmin =
+    !slug && !!session?.user && session.admin && session.people.length === 0;
+  useEffect(() => {
+    if (isEmptyAdmin) void navigate({ to: "/admin", replace: true });
+  }, [navigate, isEmptyAdmin]);
+
   if (!session)
     return (
       <main className="center">
@@ -123,20 +135,7 @@ export function App({
       </main>
     );
 
-  if (!session.user) {
-    if (session.mode === "proxy")
-      return (
-        <main className="center">
-          <div className="panel">
-            <h1>Sign-in required</h1>
-            <p>Open this dashboard through your organization's sign-in page.</p>
-          </div>
-        </main>
-      );
-    if (session.mode === "oidc")
-      return <ProviderLogin name={session.provider ?? "single sign-on"} />;
-    return <Login done={load} />;
-  }
+  if (!session.user) return <SignIn session={session} done={load} />;
 
   const person = session.people.find((p) => p.slug === slug);
 
@@ -153,6 +152,21 @@ export function App({
       setError((error_ as Error).message);
     }
   }
+
+  let content = <Unavailable slug={slug} people={session.people} />;
+  if (isAdminPage && session.admin)
+    content = <Admin user={session.user} changed={load} />;
+  else if (person)
+    content = (
+      <Board
+        key={person.slug}
+        person={person}
+        expired={load}
+        initialTab={initialTab}
+        view={view}
+        demo={session.demo}
+      />
+    );
 
   return (
     <>
@@ -186,6 +200,11 @@ export function App({
                 </select>
               </label>
             )}
+            {session.admin && (
+              <Link className="button quiet" to="/admin" search={{}}>
+                Admin
+              </Link>
+            )}
             <ThemeToggle />
             <span className="username">{session.user}</span>
             {session.mode !== "proxy" && (
@@ -212,39 +231,7 @@ export function App({
           {error}
         </div>
       )}
-      {person ? (
-        <Board
-          key={person.slug}
-          person={person}
-          expired={load}
-          initialTab={initialTab}
-          view={view}
-          demo={session.demo}
-        />
-      ) : (
-        <main className="container">
-          <MailResultNotice />
-          <h1>{slug ? "Dashboard not available" : "Choose a person"}</h1>
-          {slug && (
-            <p className="muted">
-              This page does not exist or you do not have access to it.
-            </p>
-          )}
-          {session.people.length > 0 ? (
-            <ul className="people-list">
-              {session.people.map((p) => (
-                <li key={p.slug}>
-                  <Link to="/$person" params={{ person: p.slug }} search={{}}>
-                    {p.name}
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p>No dashboards are assigned to your account.</p>
-          )}
-        </main>
-      )}
+      {content}
       {session.versions && (
         <footer className="footer">
           <div className="footer-inner">
@@ -266,6 +253,55 @@ export function App({
       )}
     </>
   );
+}
+
+function Unavailable({
+  slug,
+  people,
+}: Readonly<{ slug: string; people: Person[] }>) {
+  return (
+    <main className="container">
+      <MailResultNotice />
+      <h1>{slug ? "Dashboard not available" : "Choose a person"}</h1>
+      {slug && (
+        <p className="muted">
+          This page does not exist or you do not have access to it.
+        </p>
+      )}
+      {people.length > 0 ? (
+        <ul className="people-list">
+          {people.map((p) => (
+            <li key={p.slug}>
+              <Link to="/$person" params={{ person: p.slug }} search={{}}>
+                {p.name}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p>No dashboards are assigned to your account.</p>
+      )}
+    </main>
+  );
+}
+
+function SignIn({
+  session,
+  done,
+}: Readonly<{ session: Session; done: () => Promise<void> }>) {
+  if (session.mode === "proxy")
+    return (
+      <main className="center">
+        <div className="panel">
+          <h1>Sign-in required</h1>
+          <p>Open this dashboard through your organization's sign-in page.</p>
+        </div>
+      </main>
+    );
+  if (session.mode === "oidc")
+    return <ProviderLogin name={session.provider ?? "single sign-on"} />;
+  if (session.bootstrap) return <Bootstrap done={done} />;
+  return <Login done={done} />;
 }
 
 function ProviderLogin({ name }: Readonly<{ name: string }>) {
@@ -926,6 +962,7 @@ function Board({
   const [command, setCommand] = useState<Command | null>(null);
   const [revision, setRevision] = useState(0);
   const [profileSaved, setProfileSaved] = useState<ProfileSaved | null>(null);
+  const [isSettingUp, setSettingUp] = useState(() => isSetupOpen(person.slug));
   const sequence = useRef(0);
   const emailSequence = useRef(0);
 
@@ -999,8 +1036,25 @@ function Board({
 
   async function saveProfile(result: ProfileSaved) {
     setNotice("");
+    if (data && !data.configured) {
+      rememberSetup(person.slug, true);
+      setSettingUp(true);
+    }
     setProfileSaved(result);
     await changed();
+    window.scrollTo({ top: 0 });
+  }
+
+  function finishSetup() {
+    rememberSetup(person.slug, false);
+    setSettingUp(false);
+    setProfileSaved(null);
+    void navigate({
+      to: "/$person",
+      params: { person: person.slug },
+      search: {},
+      replace: true,
+    });
     window.scrollTo({ top: 0 });
   }
 
@@ -1170,7 +1224,7 @@ function Board({
             Data broker requests{data?.mailbox ? ` · ${data.mailbox}` : ""}
           </p>
         </div>
-        {data?.configured && (
+        {data?.configured && !isSettingUp && (
           <div className="refresh">
             <button
               type="button"
@@ -1240,10 +1294,19 @@ function Board({
           }}
         />
       )}
-      {data && !data.configured && (
-        <ProfileForm base={base} expired={expired} saved={saveProfile} />
+      {data && (!data.configured || isSettingUp) && (
+        <Wizard
+          base={base}
+          isConfigured={data.configured}
+          email={data.mailbox ?? ""}
+          demo={demo}
+          expired={expired}
+          saved={saveProfile}
+          changed={changed}
+          finish={finishSetup}
+        />
       )}
-      {data?.configured && (
+      {data?.configured && !isSettingUp && (
         <>
           <nav className="views" aria-label="Dashboard views">
             {views.map((v) => (

@@ -2,14 +2,18 @@ services:
   dashboard:
     image: ghcr.io/jaredcat/fdb-dashboard:latest
     build: .
+    # The owner of ./data and ./config.
+    user: "${FDB_UID:-1000}:${FDB_GID:-1000}"
     ports:
       - "127.0.0.1:8081:8081"
     environment:
-      FDB_DASHBOARD_CONFIG: /config/people.json
+      FDB_DASHBOARD_CONFIG_DIR: /config
+      FDB_DASHBOARD_DATA_DIR: /data
       FDB_DASHBOARD_URL: ${FDB_DASHBOARD_URL:-http://localhost:8081}
       FDB_DASHBOARD_AUTH: ${FDB_DASHBOARD_AUTH:-password}
       FDB_DASHBOARD_USERNAME: ${FDB_DASHBOARD_USERNAME:-admin}
       FDB_DASHBOARD_PASSWORD: ${FDB_DASHBOARD_PASSWORD:-}
+      FDB_DASHBOARD_ADMINS: ${FDB_DASHBOARD_ADMINS:-}
       FDB_DASHBOARD_OIDC_ISSUER: ${FDB_DASHBOARD_OIDC_ISSUER:-}
       FDB_DASHBOARD_OIDC_CLIENT_ID: ${FDB_DASHBOARD_OIDC_CLIENT_ID:-}
       FDB_DASHBOARD_OIDC_CLIENT_SECRET: ${FDB_DASHBOARD_OIDC_CLIENT_SECRET:-}
@@ -25,15 +29,13 @@ services:
       FDB_DASHBOARD_REFRESH_SECONDS: ${FDB_DASHBOARD_REFRESH_SECONDS:-1800}
       FDB_GMAIL_CLIENT_ID: ${FDB_GMAIL_CLIENT_ID:-}
       FDB_GMAIL_CLIENT_SECRET: ${FDB_GMAIL_CLIENT_SECRET:-}
-      FDB_GMAIL_CLIENT_ID: ${FDB_GMAIL_CLIENT_ID:-}
-      FDB_GMAIL_CLIENT_SECRET: ${FDB_GMAIL_CLIENT_SECRET:-}
       FDB_GRAPH_CLIENT_ID: ${FDB_GRAPH_CLIENT_ID:-}
       FDB_GRAPH_TENANT: ${FDB_GRAPH_TENANT:-}
       FDB_DASHBOARD_ALLOW_PRIVATE_MAIL: ${FDB_DASHBOARD_ALLOW_PRIVATE_MAIL:-false}
       TZ: ${TZ:-UTC}
     volumes:
       - ./data:/data
-      - ./people.json:/config/people.json:ro
+      - ./config:/config
     restart: unless-stopped
     read_only: true
     tmpfs:

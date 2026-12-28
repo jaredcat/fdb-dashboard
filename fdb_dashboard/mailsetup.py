@@ -28,7 +28,7 @@ from fuck_data_brokers import (
     vault,
 )
 
-from . import core, demo, digest, mailbox
+from . import config, core, demo, digest, mailbox
 from .core import Unavailable
 
 FLOW_SECONDS = 600
@@ -60,6 +60,7 @@ SMTP_FIELDS = (
     "password",
     "imap_password",
 )
+TENANT = re.compile(r"[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*")
 
 
 @dataclass(frozen=True)
@@ -91,13 +92,16 @@ class FlowError(Exception):
 
 def clients() -> dict[str, Client]:
     found: dict[str, Client] = {}
-    gmail_id = os.environ.get("FDB_GMAIL_CLIENT_ID", "").strip()
-    secret = core.instance_gmail_secret().strip()
+    gmail_id, secret = core.gmail_client()
     if gmail_id and secret:
         found["gmail"] = Client("gmail", gmail_id, secret=secret)
     graph_id = os.environ.get("FDB_GRAPH_CLIENT_ID", "").strip()
-    tenant = os.environ.get("FDB_GRAPH_TENANT", "").strip() or "common"
-    if graph_id and re.fullmatch(r"[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*", tenant):
+    tenant = os.environ.get("FDB_GRAPH_TENANT", "").strip()
+    if not graph_id:
+        stored = config.oauth_client("graph")
+        graph_id, tenant = stored.get("client_id", ""), stored.get("tenant", "")
+    tenant = tenant or "common"
+    if graph_id and TENANT.fullmatch(tenant):
         found["graph"] = Client("graph", graph_id, tenant=tenant)
     return found
 
@@ -314,6 +318,20 @@ def bound(flow: Flow, provider: str, owner: str, browser: str) -> bool:
     )
 
 
+def _tokens(client: Client, provider: str, fields: dict[str, str]) -> tuple[dict[str, Any], Any]:
+    """The provider's tokens and the mailbox client they sign in to."""
+    if provider != "gmail":
+        fields["scope"] = GRAPH_SCOPE
+        tokens = _form("login.microsoftonline.com", f"/{client.tenant}/oauth2/v2.0/token", fields)
+        return tokens, cloudmail.Graph
+    fields["client_secret"] = client.secret
+    tokens = _form("oauth2.googleapis.com", "/token", fields)
+    granted = tokens.get("scope")
+    if isinstance(granted, str) and not set(GMAIL_SCOPES) <= set(granted.split()):
+        raise FlowError("scope")
+    return tokens, gmail.Gmail
+
+
 def exchange(flow: Flow, query: dict[str, str]) -> str:
     """Swap the provider's code for a refresh token after checking the mailbox."""
     if query.get("error"):
@@ -330,19 +348,7 @@ def exchange(flow: Flow, query: dict[str, str]) -> str:
         "grant_type": "authorization_code",
     }
     try:
-        if flow.provider == "gmail":
-            fields["client_secret"] = client.secret
-            tokens = _form("oauth2.googleapis.com", "/token", fields)
-            granted = tokens.get("scope")
-            if isinstance(granted, str) and not set(GMAIL_SCOPES) <= set(granted.split()):
-                raise FlowError("scope")
-            kind: Any = gmail.Gmail
-        else:
-            fields["scope"] = GRAPH_SCOPE
-            tokens = _form(
-                "login.microsoftonline.com", f"/{client.tenant}/oauth2/v2.0/token", fields
-            )
-            kind = cloudmail.Graph
+        tokens, kind = _tokens(client, flow.provider, fields)
         access, refresh = tokens.get("access_token"), tokens.get("refresh_token")
         if not isinstance(access, str) or not access:
             raise FlowError("failed")

@@ -61,6 +61,16 @@ def _guidance(profile: State, broker: State) -> str:
     return " ".join(str(words.get(k, "")) for k in ("en", language)).strip()
 
 
+def _broker_guidance(profile: State, broker: State) -> str:
+    if not broker.get("regional"):
+        return ""
+    guidance = _guidance(profile, broker)
+    if regions.number_email(broker):
+        name = broker.get("alias", broker["name"])
+        guidance += f' This service needs your own number. Use letters --match "{name}" --my-number in f-ck_data_brokers.'
+    return guidance
+
+
 def route(state: State, key: str, broker: State, asked: dict[bool, set[str]]) -> str:
     """What can be written to this one broker now: a letter, a form sheet, or nothing."""
     if key in state.get("skip", ()) or regions.number_email(broker):
@@ -125,14 +135,7 @@ def listing(state: State, text: str = "") -> dict[str, Any]:
                 "fixed": bool(fixed.get(key)),
                 "platform": roster.is_app(key),
                 "write": route(state, key, broker, asked),
-                "guidance": _guidance(profile, broker)
-                + (
-                    f' This service needs your own number. Use letters --match "{broker.get("alias", broker["name"])}" --my-number in f-ck_data_brokers.'
-                    if regions.number_email(broker)
-                    else ""
-                )
-                if broker.get("regional")
-                else "",
+                "guidance": _broker_guidance(profile, broker),
                 "requests": [r["ref"] for r in row["requests"]],
             }
         )
@@ -214,6 +217,24 @@ def set_policy(state: State, policy: str, on: bool) -> str:
     return words
 
 
+def _profile_fields(state: State, key: str, broker: State, profile: State) -> list[dict[str, str]]:
+    fields = [{"label": "Copy name", "value": profile["name"]}]
+    for number, address in enumerate(person.lookup_emails(profile)):
+        fields.append({"label": "Copy other email" if number else "Copy email", "value": address})
+    if not broker.get("regional"):
+        for name, label in (
+            ("city", "Copy city"),
+            ("region", "Copy region"),
+            ("country", "Copy country"),
+        ):
+            if profile.get(name):
+                fields.append({"label": label, "value": profile[name]})
+    phone: str = telecom.with_phone(state, key, profile).get("phone", "")
+    if phone and telecom.is_tel(key):
+        fields.append({"label": "Copy phone", "value": phone})
+    return fields
+
+
 def form_help(state: State, request: State, withheld: bool) -> dict[str, Any]:
     """What to paste into a broker's form, as upstream's forms page offers it."""
     profile = person.need_profile(state)
@@ -239,22 +260,7 @@ def form_help(state: State, request: State, withheld: bool) -> dict[str, Any]:
             "Only paste text if the site has a request box. Enter your own contact or device details on the official page."
         )
     else:
-        fields.append({"label": "Copy name", "value": profile["name"]})
-        for number, address in enumerate(person.lookup_emails(profile)):
-            fields.append(
-                {"label": "Copy other email" if number else "Copy email", "value": address}
-            )
-        if not broker.get("regional"):
-            for name, label in (
-                ("city", "Copy city"),
-                ("region", "Copy region"),
-                ("country", "Copy country"),
-            ):
-                if profile.get(name):
-                    fields.append({"label": label, "value": profile[name]})
-        phone: str = telecom.with_phone(state, key, profile).get("phone", "")
-        if phone and telecom.is_tel(key):
-            fields.append({"label": "Copy phone", "value": phone})
+        fields.extend(_profile_fields(state, key, broker, profile))
     if request.get("body"):
         fields.append({"label": "Copy request text", "value": request["body"]})
     help_["source"] = source

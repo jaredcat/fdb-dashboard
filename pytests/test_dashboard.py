@@ -55,6 +55,9 @@ class Base(unittest.TestCase):
             "FDB_DASHBOARD_URL",
             "FDB_DASHBOARD_AUTH",
             "FDB_DASHBOARD_CONFIG",
+            "FDB_DASHBOARD_CONFIG_DIR",
+            "FDB_DASHBOARD_DATA_DIR",
+            "FDB_DASHBOARD_ADMINS",
             "FDB_DASHBOARD_PASSWORD_FILE",
             "FDB_DASHBOARD_USERNAME",
         ):
@@ -67,6 +70,7 @@ class Base(unittest.TestCase):
         self.addCleanup(app.server_close)
         self.addCleanup(app.shutdown)
         self.port = app.server_address[1]
+        self.running = app
 
     def request(
         self,

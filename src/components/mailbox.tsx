@@ -167,12 +167,14 @@ export function MailboxSettings({
   demo,
   expired,
   changed,
+  report,
 }: Readonly<{
   base: string;
   email: string;
   demo: boolean;
   expired: () => Promise<void>;
   changed: () => Promise<void>;
+  report?: (isConnected: boolean) => void;
 }>) {
   const [status, setStatus] = useState<MailStatus | null>(null);
   const [loadError, setLoadError] = useState("");
@@ -189,6 +191,7 @@ export function MailboxSettings({
         const result = await api<MailStatus>(base + "/mail");
         if (!isCurrent) return;
         setStatus(result);
+        report?.(result.connected);
         setLoadError("");
       } catch (error_) {
         if (!isCurrent) return;
@@ -200,7 +203,7 @@ export function MailboxSettings({
     return () => {
       isCurrent = false;
     };
-  }, [base, email, attempt, expired]);
+  }, [base, email, attempt, expired, report]);
 
   async function run(work: () => Promise<void>) {
     setBusy(true);
@@ -219,6 +222,7 @@ export function MailboxSettings({
   async function update(path: string, body: object) {
     const result = await api<MailStatus>(base + path, body);
     setStatus(result);
+    report?.(result.connected);
     setNotice(result.message ?? "");
     await changed();
   }

@@ -2,26 +2,30 @@
 
 import base64
 import hashlib
+import hmac
 import json
 import os
 import threading
 import time
 import urllib.parse
+from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, cast
 from unittest import mock
 
 import jwt
+from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from jwt.algorithms import RSAAlgorithm
 from test_dashboard import Base
 
-from fdb_dashboard import config, oidc, server
+from fdb_dashboard import actions, config, oidc, server
 
 CLIENT = "dashboard"
 SECRET = "client-secret-that-is-long-enough-for-hs256"  # noqa: S105 - test secret
 KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 OTHER = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+ENCRYPTION = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 
 
 class Fake(ThreadingHTTPServer):
@@ -45,7 +49,9 @@ class Fake(ThreadingHTTPServer):
         self.alg = "RS256"
         self.key: Any = KEY
         self.kid = "one"
-        self.published = "one"
+        self.published = KEY
+        self.key_fields: dict[str, str] = {"alg": "RS256"}
+        self.key_fetches = 0
         self.lookups = 0
 
     def token(self) -> str:
@@ -79,12 +85,14 @@ class FakeHandler(BaseHTTPRequestHandler):
         if self.path == "/realm/.well-known/openid-configuration":
             self.reply(fake.metadata)
         elif self.path == "/realm/jwks":
-            jwk = RSAAlgorithm.to_jwk(KEY.public_key(), as_dict=True)
+            fake.key_fetches += 1
+            jwk = RSAAlgorithm.to_jwk(fake.published.public_key(), as_dict=True)
+            enc = RSAAlgorithm.to_jwk(ENCRYPTION.public_key(), as_dict=True)
             self.reply(
                 {
                     "keys": [
-                        {**jwk, "kid": "enc", "use": "enc"},
-                        {**jwk, "kid": fake.published, "use": "sig", "alg": "RS256"},
+                        {**enc, "kid": "enc", "use": "enc"},
+                        {**jwk, "kid": "one", "use": "sig", **fake.key_fields},
                     ]
                 }
             )
@@ -239,17 +247,47 @@ class Oidc(Base):
         self.fake.claims = {"preferred_username": "admin"}
         self.fake.key = OTHER
         self.rejected()
-        self.fake.key, self.fake.kid = KEY, "enc"
+        self.fake.key, self.fake.kid = ENCRYPTION, "enc"
         self.rejected()
+
+    def confused(self, genuine: Callable[[], str]) -> Callable[[], str]:
+        """Sign with the public key as an HMAC secret. PyJWT refuses to, so do it by hand."""
+        public = KEY.public_key().public_bytes(
+            serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+        )
+
+        def token() -> str:
+            header = actions.encode(json.dumps({"alg": "HS256", "kid": "one"}).encode())
+            body = f"{header}.{genuine().split('.')[1]}"
+            return f"{body}.{actions.encode(hmac.digest(public, body.encode(), 'sha256'))}"
+
+        return token
+
+    def test_algorithm_is_bound_to_key(self) -> None:
+        self.start()
+        self.fake.alg = "RS512"
+        self.rejected()
+        self.fake.alg, self.fake.key = "none", None
+        self.rejected()
+        self.fake.alg, self.fake.key = "RS256", KEY
+        with mock.patch.object(self.fake, "token", self.confused(self.fake.token)):
+            self.rejected()
+        self.fake.alg, self.fake.key, self.fake.key_fields = "RS512", KEY, {}
+        self.start()
+        self.sign_in()
 
     def test_key_rotation(self) -> None:
         provider = oidc.Provider("http://localhost:8081", {"john"}, set())
         self.fake.request = {"nonce": "n"}
         metadata = provider.metadata()
         provider._verify(metadata, self.fake.token(), "n")  # pyright: ignore[reportPrivateUsage]
-        self.fake.kid = self.fake.published = "two"
+        self.fake.key = self.fake.published = OTHER
+        with self.assertRaises(oidc.SignInError):
+            provider._verify(metadata, self.fake.token(), "n")  # pyright: ignore[reportPrivateUsage]
+        self.assertEqual(self.fake.key_fetches, 1)
         provider._keys_at -= oidc.REFRESH_SECONDS + 1  # pyright: ignore[reportPrivateUsage]
         provider._verify(metadata, self.fake.token(), "n")  # pyright: ignore[reportPrivateUsage]
+        self.assertEqual(self.fake.key_fetches, 2)
 
     def test_hs256(self) -> None:
         self.fake.alg, self.fake.key = "HS256", SECRET

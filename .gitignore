@@ -6,7 +6,8 @@ build/
 .tanstack/
 .env
 /data/
-/config/
+/config/*
+!/config/people.example.json
 /people.json
 /users.json
 gmail-credentials.json

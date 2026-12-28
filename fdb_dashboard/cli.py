@@ -129,6 +129,9 @@ def run(args: argparse.Namespace) -> int:
             people = demo.seed(root)
             for variable in (
                 "FDB_DASHBOARD_CONFIG",
+                "FDB_DASHBOARD_CONFIG_DIR",
+                "FDB_DASHBOARD_DATA_DIR",
+                "FDB_DASHBOARD_ADMINS",
                 "FDB_DASHBOARD_USERS_FILE",
                 "FDB_DASHBOARD_PASSWORD_FILE",
                 "FDB_DASHBOARD_URL",
@@ -178,8 +181,9 @@ def run(args: argparse.Namespace) -> int:
 
         def connect() -> int:
             # The client is chosen during setup, so offer the shared secret until then.
-            if not os.environ.get("FDB_GMAIL_CLIENT_SECRET") and core.instance_gmail_secret():
-                os.environ["FDB_GMAIL_CLIENT_SECRET"] = core.instance_gmail_secret()
+            secret = core.instance_gmail_secret() or core.gmail_client()[1]
+            if not os.environ.get("FDB_GMAIL_CLIENT_SECRET") and secret:
+                os.environ["FDB_GMAIL_CLIENT_SECRET"] = secret
             return upstream.main(["setup", "--mail", "gmail", "--remember"])
 
         return for_each(homes(args), connect)

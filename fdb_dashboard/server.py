@@ -16,7 +16,6 @@ import urllib.parse
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from email.message import Message
-from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
@@ -24,7 +23,19 @@ from typing import Any, cast
 
 from fuck_data_brokers import errors
 
-from . import actions, brokers, config, core, demo, mailsetup, model, oidc, onboarding, writes
+from . import (
+    actions,
+    admin,
+    brokers,
+    config,
+    core,
+    demo,
+    mailsetup,
+    model,
+    oidc,
+    onboarding,
+    writes,
+)
 from .core import Unavailable
 
 SESSION_SECONDS = 7 * 86400
@@ -54,6 +65,8 @@ class Auth:
     mode: str
     public: str
     users: dict[str, str]
+    admins: set[str]
+    setup_code: str
     key: bytes
     revoked: dict[str, float]
     attempts: dict[str, list[float]]
@@ -70,16 +83,22 @@ class Auth:
         self.public = os.environ.get("FDB_DASHBOARD_URL", "").rstrip("/")
         self.key = secrets.token_bytes(32)
         self.revoked = {}
+        self.attempts = {}
+        self.setup_code = ""
+        self.admins = {
+            name.strip()
+            for name in os.environ.get("FDB_DASHBOARD_ADMINS", "").split(",")
+            if name.strip()
+        }
         if self.mode == "password":
             self.users = self._users()
-            self.attempts = {}
+            if not self.users:
+                self.setup_code = secrets.token_urlsafe(18)
             self.dummy = hash_password(secrets.token_hex(16))
         elif self.mode == "oidc":
-            groups = {g for person in people.values() for g in person.get("groups", [])}
-            self.oidc = oidc.Provider(self.public, set(people), groups)
+            self.oidc = oidc.Provider(self.public, set(), set())
             self.id_tokens = {}
             self.token_lock = threading.Lock()
-            self._explicit(people, "OIDC")
         elif self.mode == "proxy":
             self.header = os.environ.get("FDB_DASHBOARD_PROXY_HEADER") or "X-authentik-username"
             self.groups_header = os.environ.get("FDB_DASHBOARD_PROXY_GROUPS_HEADER", "")
@@ -91,20 +110,35 @@ class Auth:
             ]
             if not self.trusted:
                 raise ValueError("Set FDB_DASHBOARD_TRUSTED_PROXIES for proxy login.")
-            self._explicit(people, "Proxy")
         else:
             raise ValueError("FDB_DASHBOARD_AUTH must be password, proxy or oidc.")
+        self.check(people)
+        self.adopt(people)
 
-    def _explicit(self, people: dict[str, Any], label: str) -> None:
+    def check(self, people: dict[str, Any]) -> None:
+        """Outside password mode, everyone's access must be spelled out."""
+        if self.mode == "password":
+            return
+        label = {"oidc": "OIDC", "proxy": "Proxy"}[self.mode]
         for slug, person in people.items():
             if "*" in person["users"] or not (person["users"] or person.get("groups")):
                 raise ValueError(f"{label} login needs explicit users or groups for {slug}.")
+
+    def adopt(self, people: dict[str, Any]) -> None:
+        """Let the sign-in provider know the current pages and groups."""
+        if self.mode == "oidc":
+            self.oidc.slugs = set(people) | ({"admin"} if config.managed() else set())
+            self.oidc.groups = {g for person in people.values() for g in person.get("groups", [])}
 
     def _users(self) -> dict[str, str]:
         users: dict[str, str] = {}
         path = os.environ.get("FDB_DASHBOARD_USERS_FILE")
         if path:
             users.update(json.loads(Path(path).read_text(encoding="utf-8")))
+        users.update(config.read(config.USERS))
+        # Accounts made an admin here count only where this dashboard owns the usernames.
+        named = bool(self.admins)
+        self.admins.update(config.read(config.INSTANCE).get("admins", []))
         password = os.environ.get("FDB_DASHBOARD_PASSWORD")
         secret = os.environ.get("FDB_DASHBOARD_PASSWORD_FILE")
         if secret:
@@ -114,11 +148,21 @@ class Auth:
                 raise ValueError("The dashboard password must be at least 12 characters.")
             name = os.environ.get("FDB_DASHBOARD_USERNAME", "admin")
             users[name] = hash_password(password)
-        if not users:
+            if not named:
+                self.admins.add(name)
+        if not users and not config.managed():
             raise ValueError(
                 "Set FDB_DASHBOARD_PASSWORD or FDB_DASHBOARD_USERS_FILE to enable login."
             )
         return users
+
+    def is_admin(self, user: str | None) -> bool:
+        return config.managed() and user in self.admins
+
+    def add_account(self, name: str, password: str) -> None:
+        hashed = hash_password(password)
+        config.write(config.USERS, {**config.read(config.USERS), name: hashed})
+        self.users = {**self.users, name: hashed}
 
     def _sign(self, body: str) -> str:
         return hmac.new(self.key, body.encode(), hashlib.sha256).hexdigest()
@@ -145,11 +189,11 @@ class Auth:
         return f"fdb_session={value}; Path=/; HttpOnly; SameSite=Lax; Max-Age={age}{secure}"
 
     def session(self, headers: Message) -> dict[str, Any] | None:
-        morsel = SimpleCookie(headers.get("Cookie", "")).get("fdb_session")
-        if not morsel:
+        value = core.cookie(headers, "fdb_session")
+        if not value:
             return None
         try:
-            body, signature = morsel.value.split(".")
+            body, signature = value.split(".")
             if not hmac.compare_digest(signature.encode(), self._sign(body).encode()):
                 return None
             data = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
@@ -199,12 +243,15 @@ class Auth:
                     return self.oidc.logout_url(token)
         return None
 
-    def login(self, address: str, body: dict[str, Any]) -> str:
-        now = time.time()
-        recent = [t for t in self.attempts.get(address, []) if t > now - 300]
+    def throttle(self, kind: str, address: str) -> None:
+        key, now = f"{kind} {address}", time.time()
+        recent = [t for t in self.attempts.get(key, []) if t > now - 300]
         if len(recent) >= 10:
-            raise Unavailable("Too many sign-in attempts. Try again in five minutes.", 429)
-        self.attempts[address] = [*recent, now]
+            raise Unavailable("Too many attempts. Try again in five minutes.", 429)
+        self.attempts[key] = [*recent, now]
+
+    def login(self, address: str, body: dict[str, Any]) -> str:
+        self.throttle("login", address)
         user, password = body.get("username"), body.get("password")
         if not isinstance(user, str) or not isinstance(password, str):
             raise Unavailable("Incorrect username or password.", 401)
@@ -239,7 +286,9 @@ class Server(ThreadingHTTPServer):
     daemon_threads = True
 
     def __init__(self, address: tuple[str, int], people: dict[str, Any] | None = None) -> None:
-        self.people = people or config.people()
+        config.prepare()
+        self.people = config.people() if people is None else people
+        self.changes = threading.Lock()
         self.auth = Auth(self.people)
         self.static = static_root()
         self.versions = {
@@ -251,7 +300,10 @@ class Server(ThreadingHTTPServer):
         super().__init__(address, Handler)
 
     def person(self, slug: str) -> AbstractContextManager[None]:
-        return core.person(self.people[slug]["home"], shared=len(self.people) > 1)
+        return core.person(self.people[slug]["home"], shared=self.shared())
+
+    def shared(self) -> bool:
+        return config.managed() or len(self.people) > 1
 
     def run_for(
         self,
@@ -386,6 +438,17 @@ class Handler(BaseHTTPRequestHandler):
             user = auth.login(self.client_address[0], self.body())
             return self.send(200, {"ok": True}, cookie=auth.cookie(user))
         if (
+            self.command == "POST"
+            and path in ("/api/bootstrap", "/api/invite")
+            and auth.mode == "password"
+            and config.managed()
+        ):
+            data = self.body()
+            auth.throttle(path, self.client_address[0])
+            join = admin.bootstrap if path == "/api/bootstrap" else admin.invitation
+            joined, shown = join(server, data)
+            return self.send(200, shown, cookie=auth.cookie(joined) if joined else None)
+        if (
             self.command == "GET"
             and auth.mode == "oidc"
             and path in ("/api/oidc/login", "/api/oidc/callback")
@@ -419,10 +482,14 @@ class Handler(BaseHTTPRequestHandler):
                         for slug, person in server.people.items()
                         if user and allowed(person, user, groups)
                     ],
+                    "admin": auth.is_admin(user),
+                    "bootstrap": bool(auth.setup_code),
                     "demo": demo.active(),
                     "versions": server.versions if user else None,
                 },
             )
+        if path.startswith("/api/admin/") and config.managed():
+            return self.admin(path.removeprefix("/api/admin/"), cast("str", user))
         match = re.fullmatch(
             r"/api/people/([^/]+)(?:/(refresh|action|command|brokers|profile|mail|mail/oauth/start|mail/smtp|mail/disconnect|email/[^/]+))?",
             path,
@@ -465,6 +532,25 @@ class Handler(BaseHTTPRequestHandler):
                 "command": lambda: writes.run(data),
             }[operation]
             return self.send(200, server.run_for(slug, work))
+        raise Unavailable("Not found.", 404)
+
+    def admin(self, operation: str, user: str) -> None:
+        server = cast("Server", self.server)
+        if not server.auth.is_admin(user):
+            raise Unavailable("Only an administrator can do this.", 403)
+        base = self.mail_base()
+        if self.command in ("GET", "HEAD"):
+            if operation == "people":
+                return self.send(200, admin.people(server))
+            if operation == "oauth-client":
+                return self.send(200, admin.oauth_clients(base))
+        elif self.command == "POST":
+            if operation == "people":
+                return self.send(200, admin.create(server, self.body(), user))
+            if operation == "invite":
+                return self.send(200, admin.invite(server, self.body()))
+            if operation == "oauth-client":
+                return self.send(200, admin.save_oauth_client(server, self.body(), base))
         raise Unavailable("Not found.", 404)
 
     def mail_base(self) -> str:
@@ -525,11 +611,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.redirect("/", cleared)
         if not flow:
             return self.redirect("/?mail=expired", cleared)
-        try:
-            morsel = SimpleCookie(self.headers.get("Cookie", "")).get(mailsetup.FLOW_COOKIE)
-        except CookieError:
-            morsel = None
-        browser = morsel.value if morsel else ""
+        browser = core.cookie(self.headers, mailsetup.FLOW_COOKIE)
         person = server.people.get(flow.slug)
         if not person or not allowed(person, user, groups):
             return self.redirect("/?mail=expired", cleared)
@@ -593,7 +675,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def refresh_periodically(server: Server, seconds: int, stop: threading.Event) -> None:
     while not stop.wait(seconds):
-        for slug, person in server.people.items():
+        for slug, person in list(server.people.items()):
             if not (Path(person["home"]) / "state.json").exists():
                 continue
             try:
@@ -620,6 +702,12 @@ def serve(host: str | None = None, port: int | str | None = None) -> int:
     signal.signal(signal.SIGTERM, shutdown)
     signal.signal(signal.SIGINT, shutdown)
     print(f"FDB Dashboard listening on {host}:{port}", flush=True)
+    if server.auth.setup_code:
+        print(
+            "No accounts exist yet. Open the dashboard and create the first one with "
+            f"this setup code: {server.auth.setup_code}",
+            flush=True,
+        )
     try:
         server.serve_forever()
     finally:

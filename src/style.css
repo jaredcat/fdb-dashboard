@@ -142,11 +142,16 @@ button,
   font-weight: 550;
   font-size: 14px;
   box-shadow: var(--shadow-sm);
-  transition:
-    background 0.12s ease,
-    border-color 0.12s ease,
-    box-shadow 0.12s ease,
-    transform 0.06s ease;
+}
+@media (prefers-reduced-motion: no-preference) {
+  button,
+  .button {
+    transition:
+      background 0.12s ease,
+      border-color 0.12s ease,
+      box-shadow 0.12s ease,
+      transform 0.06s ease;
+  }
 }
 button:hover:not(:disabled),
 .button:hover {
@@ -724,6 +729,10 @@ pre {
   margin-bottom: 14px;
   overflow-wrap: anywhere;
 }
+.alert > button,
+.notice > button {
+  flex-shrink: 0;
+}
 .alert {
   background: var(--alert-bg);
   color: var(--alert-fg);
@@ -952,7 +961,11 @@ dialog::backdrop {
   border-right: 2px solid var(--muted);
   border-bottom: 2px solid var(--muted);
   transform: rotate(-45deg);
-  transition: transform 0.15s ease;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .tools > summary::before {
+    transition: transform 0.15s ease;
+  }
 }
 .tools[open] > summary::before {
   transform: rotate(45deg);
@@ -1033,6 +1046,7 @@ dialog::backdrop {
 }
 .field small {
   font-weight: 400;
+  overflow-wrap: anywhere;
 }
 .views {
   display: inline-flex;
@@ -1134,9 +1148,6 @@ dialog::backdrop {
   padding: 4px 10px;
   font-size: 13px;
 }
-.field small {
-  overflow-wrap: anywhere;
-}
 .profile {
   max-width: 760px;
 }
@@ -1175,9 +1186,6 @@ dialog::backdrop {
 .profile-notice {
   align-items: flex-start;
 }
-.profile-notice button {
-  flex-shrink: 0;
-}
 .profile-notice p {
   margin: 6px 0 0;
 }
@@ -1210,6 +1218,74 @@ dialog::backdrop {
 }
 .profile > .mailbox-error {
   margin: 14px 0 0;
+}
+.steps {
+  display: flex;
+  gap: 8px;
+  max-width: 760px;
+  margin: 0 0 16px;
+  padding: 0;
+  list-style: none;
+}
+.steps li {
+  flex: 1;
+}
+.steps button {
+  width: 100%;
+  justify-content: flex-start;
+}
+.steps button[aria-current] {
+  border-color: var(--accent);
+  color: var(--accent);
+  opacity: 1;
+}
+.wizard-actions {
+  max-width: 760px;
+  margin-top: 16px;
+  justify-content: space-between;
+}
+.wizard-actions p {
+  flex: 1 1 300px;
+  margin: 0;
+}
+.admin-section {
+  margin-bottom: 20px;
+}
+.admin-section .platforms {
+  max-height: none;
+}
+.admin-person {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.admin-person p {
+  margin: 0;
+}
+.copy-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 10px 0 14px;
+}
+.copy-line code {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.instructions {
+  margin: 0 0 16px;
+  padding-left: 20px;
+  font-size: 14px;
+}
+.instructions li {
+  margin-bottom: 6px;
+}
+.choices {
+  margin-bottom: 14px;
 }
 @media (max-width: 640px) {
   .profile {

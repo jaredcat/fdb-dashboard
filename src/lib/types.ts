@@ -7,6 +7,8 @@ export interface Session {
   mode: string;
   provider: string | null;
   people: Person[];
+  admin: boolean;
+  bootstrap: boolean;
   demo: boolean;
   versions: { dashboard: string; fdb: string } | null;
 }
@@ -213,3 +215,22 @@ export interface ProfileSaved extends ProfileSettings {
   rewritten: number;
   notes: string[];
 }
+export interface AdminPerson extends Person {
+  configured: boolean;
+  users: string[];
+  groups: string[];
+  invitable: boolean;
+  invited_until: number | null;
+}
+export interface AdminPeople {
+  mode: string;
+  people: AdminPerson[];
+}
+export interface MailClient {
+  client_id: string;
+  tenant: string;
+  ready: boolean;
+  managed: boolean;
+  redirect: string;
+}
+export type MailClients = Record<MailProvider, MailClient> & { base: string };

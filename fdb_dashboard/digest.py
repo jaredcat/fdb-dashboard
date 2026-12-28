@@ -85,6 +85,22 @@ def mail_link(profile: dict[str, Any], message_id: str | None, subject: str) -> 
     )
 
 
+def _sent_by(broker: dict[str, Any], sender: str, domain: str) -> bool:
+    own = inbound.own_domains(broker)
+    return bool(
+        (domain and any(inbound.under(domain, d) for d in own))
+        or (inbound.platform(sender) and any(domain.split(".")[0] == d.split(".")[0] for d in own))
+    )
+
+
+def _mentioned_in(broker: dict[str, Any], combined: str) -> bool:
+    own = inbound.own_domains(broker)
+    name = inbound.core_name(broker.get("name"))
+    return any(
+        re.search(r"(?<![\w.-])(?:www\.)?" + re.escape(d) + r"(?![\w.-])", combined) for d in own
+    ) or (len(name) >= 5 and name in inbound.core_name(combined))
+
+
 def match_request(state: dict[str, Any], sender: str, subject: str, body: str, quoted: Any) -> str:
     sent = {
         ref: r
@@ -100,35 +116,63 @@ def match_request(state: dict[str, Any], sender: str, subject: str, body: str, q
             return ref
 
     domain = addresses.plain_domain(sender)
-    matches: list[str] = []
-    for ref, request in sent.items():
-        broker = state["brokers"][request["broker"]]
-        own = inbound.own_domains(broker)
-        if (domain and any(inbound.under(domain, d) for d in own)) or (
-            inbound.platform(sender) and any(domain.split(".")[0] == d.split(".")[0] for d in own)
-        ):
-            matches.append(ref)
+    matches: list[str] = [
+        ref
+        for ref, request in sent.items()
+        if _sent_by(state["brokers"][request["broker"]], sender, domain)
+    ]
     if len(matches) == 1:
         return matches[0]
 
     # Some support platforms send from a different domain and omit the reference.
-    matches = []
     combined = (subject + "\n" + body).lower()
-    for ref, request in sent.items():
-        broker = state["brokers"][request["broker"]]
-        own = inbound.own_domains(broker)
-        name = inbound.core_name(broker.get("name"))
-        if any(
-            re.search(r"(?<![\w.-])(?:www\.)?" + re.escape(d) + r"(?![\w.-])", combined)
-            for d in own
-        ) or (len(name) >= 5 and name in inbound.core_name(combined)):
-            matches.append(ref)
+    matches = [
+        ref
+        for ref, request in sent.items()
+        if _mentioned_in(state["brokers"][request["broker"]], combined)
+    ]
     return matches[0] if len(matches) == 1 else ""
 
 
+def _read_reply(
+    state: dict[str, Any], sender: str, subject: str | None, raw: bytes
+) -> tuple[str, str, str] | None:
+    """The request, kind and form link of a reply, or None if it should be ignored."""
+    form = ""
+    try:
+        message = email.message_from_bytes(raw, policy=email.policy.default)
+        text = inbound.message_text(message)
+        ref = match_request(state, sender, subject or "", text, inbound.quoted_ids(message))
+        domain = addresses.plain_domain(sender)
+        if not ref and inbound.under(domain, "google.com"):
+            return None
+        request = state["requests"].get(ref)
+        broker: dict[str, Any] = {}
+        if request:
+            broker = state["brokers"][request["broker"]]
+            text = replies.without_our_words(text, replies.our_letters(state, request))
+            company = broker.get("name", request["broker"])
+        else:
+            company = ""
+        kind = replies.classify(
+            text,
+            state.get("learned", ()),
+            inbound.automatic_reply(message),
+            letter=request.get("body", "") if request else "",
+            company=company,
+        )
+        if request and kind == "use_form":
+            form = formcheck.form_link(text, broker, state["profile"], ref)
+    except (ValueError, LookupError, TypeError, AttributeError):
+        ref = ""
+        kind = "unclear"
+    if sender.split("@")[0] in inbound.DAEMONS:
+        kind = "bounced"
+    return ref, kind, form
+
+
 def scan_mailbox(state: dict[str, Any], data: dict[str, Any], box: Any) -> None:
-    profile = state["profile"]
-    mine = {a.lower() for a in person.own_emails(profile)}
+    mine = {a.lower() for a in person.own_emails(state["profile"])}
     sent = [r["sent_at"] for r in state["requests"].values() if r.get("sent_at")]
     if not sent:
         return
@@ -145,38 +189,11 @@ def scan_mailbox(state: dict[str, Any], data: dict[str, Any], box: Any) -> None:
         # Retry matching if the message arrived before its request was recorded.
         if key in cache and (cache[key].get("ref") or not cache[key].get("unmatched")):
             continue
-        raw = download()
-        form = ""
-        try:
-            message = email.message_from_bytes(raw, policy=email.policy.default)
-            text = inbound.message_text(message)
-            ref = match_request(state, sender, subject or "", text, inbound.quoted_ids(message))
-            domain = addresses.plain_domain(sender)
-            if not ref and inbound.under(domain, "google.com"):
-                cache[key] = {"ignore": True}
-                continue
-            request = state["requests"].get(ref)
-            broker: dict[str, Any] = {}
-            if request:
-                broker = state["brokers"][request["broker"]]
-                text = replies.without_our_words(text, replies.our_letters(state, request))
-                company = broker.get("name", request["broker"])
-            else:
-                company = ""
-            kind = replies.classify(
-                text,
-                state.get("learned", ()),
-                inbound.automatic_reply(message),
-                letter=request.get("body", "") if request else "",
-                company=company,
-            )
-            if request and kind == "use_form":
-                form = formcheck.form_link(text, broker, profile, ref)
-        except (ValueError, LookupError, TypeError, AttributeError):
-            ref = ""
-            kind = "unclear"
-        if sender.split("@")[0] in inbound.DAEMONS:
-            kind = "bounced"
+        reply = _read_reply(state, sender, subject, download())
+        if reply is None:
+            cache[key] = {"ignore": True}
+            continue
+        ref, kind, form = reply
         cache[key] = {
             "ref": ref,
             "unmatched": not bool(ref),
@@ -230,52 +247,108 @@ def snapshot(state: dict[str, Any]) -> dict[str, str]:
     return {ref: r.get("state", "") for ref, r in state["requests"].items()}
 
 
-def build(
-    state: dict[str, Any],
-    data: dict[str, Any],
-    issues: Sequence[str] = (),
-    active_keys: set[str] | None = None,
-    content: dict[str, Any] | None = None,
-    structured: list[dict[str, Any]] | None = None,
-) -> tuple[str, str]:
-    profile = person.need_profile(state)
-    requests = state["requests"]
-    brokers = state.get("brokers", {})
-    skipped = set(state.get("skip", ()))
-    dismissed = set(data.get("dismissed", [])) | set(state.get("digest_dismissed", []))
-    from . import actions as confirmations
+REPLY_ACTIONS = {
+    "click_link": (
+        "Confirm this request if the link in the original email belongs to the broker. "
+        "Confirmation links can expire quickly."
+    ),
+    "use_form": "The broker asks you to use its online form.",
+    "wants_id": "The broker asks for additional personal information. Review the request before sharing anything.",
+    "wants_details": "The broker asks for additional personal information. Review the request before sharing anything.",
+    "refused": "The broker refused the request. Review its response.",
+    "moved": "The broker suggested another contact address. Verify it on the broker's website.",
+}
+QUIET_REPLIES = ("received", "done", "no_record", "suppressed", "delayed")
+ATTENTION = {
+    "bounced": "The email bounced. Find another contact address or form on the broker's website.",
+    "form_blocked": "This request is on hold because of a form problem. Check the broker's privacy page.",
+    "id_wall": "The broker requires an identity document. Decide whether to file a complaint or stop this request.",
+    "refused": "The broker refused again. Decide whether to file a complaint or stop this request.",
+}
 
-    links = confirmations.enabled()
 
-    def submit_link(key: str, ref: str, command: str | None = None) -> str:
-        if links:
-            return "I submitted the form: " + confirmations.link(state, "submit", key, ref)
+def _description(details: list[str], shown: list[str], kind: str) -> str:
+    words = [
+        d
+        for d in shown
+        if ("://" not in d or (kind == "complaint" and d in details[:2]))
+        and not d.startswith(("From:", "Subject:"))
+        and CLI not in d
+    ]
+    return " ".join(words)
+
+
+def _form_submitted_after(request: dict[str, Any], item: dict[str, Any]) -> bool:
+    arrived = datetime.datetime.fromtimestamp(item.get("time", 0), datetime.UTC).date().isoformat()
+    return any(
+        "form submitted" in line.lower() and line[:10] > arrived for line in request.get("log", [])
+    )
+
+
+def _covered_by_request(request: dict[str, Any], kind: Any) -> bool:
+    if kind == "bounced":
+        return True  # The request's current state covers bounces.
+    # The tool drafted a response or the request is refused.
+    return kind in ("wants_id", "wants_details", "refused") and request["state"] in (
+        "answered",
+        "refused",
+    )
+
+
+class _Digest:
+    """Collects the actions of one weekly digest and renders them."""
+
+    def __init__(
+        self,
+        state: dict[str, Any],
+        data: dict[str, Any],
+        active_keys: set[str] | None,
+        structured: list[dict[str, Any]] | None,
+    ) -> None:
+        from . import actions as confirmations
+
+        self.state = state
+        self.data = data
+        self.profile = person.need_profile(state)
+        self.requests = state["requests"]
+        self.brokers = state.get("brokers", {})
+        self.skipped = set(state.get("skip", ()))
+        self.dismissed = set(data.get("dismissed", [])) | set(state.get("digest_dismissed", []))
+        self.confirmations = confirmations
+        self.links = confirmations.enabled()
+        self.active_keys = active_keys
+        self.structured = structured
+        self.actions: list[tuple[str, str, list[str]]] = []
+        self.seen: set[str] = set()
+        self.now = time.time()
+        self.automatic = os.environ.get("FDB_SCHEDULED_SEND", "false").lower() == "true"
+        self.pending: list[dict[str, Any]] = []
+
+    def submit_link(self, key: str, ref: str, command: str | None = None) -> str:
+        if self.links:
+            return "I submitted the form: " + self.confirmations.link(
+                self.state, "submit", key, ref
+            )
         return f"After submitting: {CLI} {command}" if command else ""
 
-    def dismiss_link(key: str, ref: str, label: str, command: str) -> str:
-        if links:
-            return f"{label}: " + confirmations.link(state, "dismiss", key, ref)
+    def dismiss_link(self, key: str, ref: str, label: str, command: str) -> str:
+        if self.links:
+            return f"{label}: " + self.confirmations.link(self.state, "dismiss", key, ref)
         return f"{command}: {CLI} digest-done {key}"
 
-    actions: list[tuple[str, str, list[str]]] = []
-    now = time.time()
-
-    def name(request: dict[str, Any]) -> str:
-        return clean(brokers.get(request["broker"], {}).get("name") or request["broker"])
-
-    def active(request: dict[str, Any]) -> bool:
+    def active(self, request: dict[str, Any]) -> bool:
         return (
-            request["broker"] not in skipped
-            and not brokers.get(request["broker"], {}).get("left_out")
-            and regions.allowed(state, request)
+            request["broker"] not in self.skipped
+            and not self.brokers.get(request["broker"], {}).get("left_out")
+            and regions.allowed(self.state, request)
         )
 
-    def label(request: dict[str, Any]) -> str:
-        return f"{name(request)} [{request['ref']}]"
-
-    seen: set[str] = set()
+    def label(self, request: dict[str, Any]) -> str:
+        name = clean(self.brokers.get(request["broker"], {}).get("name") or request["broker"])
+        return f"{name} [{request['ref']}]"
 
     def add(
+        self,
         key: str,
         title: str,
         details: list[str],
@@ -284,325 +357,332 @@ def build(
         form: str = "",
         can_submit: bool = False,
     ) -> None:
-        if key in seen:
+        if key in self.seen:
             return
-        seen.add(key)
-        hidden = key in dismissed
+        self.seen.add(key)
+        hidden = key in self.dismissed
         shown = [d for d in details if d]
-        if structured is not None:
-            words = [
-                d
-                for d in shown
-                if ("://" not in d or (kind == "complaint" and d in details[:2]))
-                and not d.startswith(("From:", "Subject:"))
-                and CLI not in d
-            ]
-            structured.append(
+        if self.structured is not None:
+            self.structured.append(
                 {
                     "key": key,
                     "ref": ref or "",
                     "title": title,
                     "kind": kind,
-                    "description": " ".join(words),
+                    "description": _description(details, shown, kind),
                     "form": form,
                     "can_submit": can_submit,
                     "dismissed": hidden,
-                    "fingerprint": confirmations.fingerprint(requests.get(ref)),
+                    "fingerprint": self.confirmations.fingerprint(self.requests.get(ref)),
                 }
             )
-        if not hidden:
-            actions.append((key, title, shown))
-            if active_keys is not None:
-                active_keys.add(key)
+        if hidden:
+            return
+        self.actions.append((key, title, shown))
+        if self.active_keys is not None:
+            self.active_keys.add(key)
 
-    for issue in issues:
-        add(short_id("issue", issue), "Check the weekly run", [issue], kind="issue")
+    def add_forms(self) -> set[str]:
+        forms = records.forms_waiting(self.state)
+        for request in forms:
+            ref = request["ref"]
+            url = safe_url(formcheck.request_form(self.state, request))
+            form_key = "form-" + ref + ("-reminder" if request.get("reminded") else "")
+            self.add(
+                form_key,
+                self.label(request) + ": submit a form",
+                [
+                    "The email bounced. Find another way to submit the request."
+                    if request.get("bounced_to")
+                    else "This broker requires its own form.",
+                    url or "No form address is recorded. Check the broker's privacy page.",
+                    self.submit_link(form_key, ref, f"sent {ref}"),
+                    self.dismiss_link(
+                        form_key, ref, "Dismiss this reminder", "To dismiss this reminder"
+                    ),
+                ],
+                ref,
+                "form",
+                url,
+                True,
+            )
+        return {r["ref"] for r in forms}
 
-    forms = records.forms_waiting(state)
-    form_refs = {r["ref"] for r in forms}
-    for request in forms:
-        ref = request["ref"]
-        url = safe_url(formcheck.request_form(state, request))
-        bounced = bool(request.get("bounced_to"))
-        form_key = "form-" + ref + ("-reminder" if request.get("reminded") else "")
-        add(
-            form_key,
-            label(request) + ": submit a form",
-            [
-                "The email bounced. Find another way to submit the request."
-                if bounced
-                else "This broker requires its own form.",
-                url or "No form address is recorded. Check the broker's privacy page.",
-                submit_link(form_key, ref, f"sent {ref}"),
-                dismiss_link(form_key, ref, "Dismiss this reminder", "To dismiss this reminder"),
-            ],
-            ref,
-            "form",
-            url,
-            True,
-        )
-
-    messages = sorted(
-        ((key, item) for key, item in data.get("messages", {}).items() if not item.get("ignore")),
-        key=lambda pair: pair[1].get("time", 0),
-    )
-    for index, (key, item) in enumerate(messages):
+    def stale_reply(
+        self,
+        item: dict[str, Any],
+        request: dict[str, Any],
+        later: list[dict[str, Any]],
+        form_refs: set[str],
+    ) -> bool:
+        if not self.active(request) or request["state"] in CLOSED:
+            return True
         ref = item.get("ref")
-        request = requests.get(ref)
+        if any(other.get("ref") == ref and other.get("kind") in CLOSED for other in later):
+            return True
         kind = item.get("kind")
-        if ref and not request:
-            continue
-        if request:
-            if not active(request) or request["state"] in CLOSED:
-                continue
-            later = [other for _, other in messages[index + 1 :] if other.get("ref") == ref]
-            if any(other.get("kind") in CLOSED for other in later):
-                continue
-            if kind == "use_form":
-                if ref in form_refs:
-                    continue
-                arrived = (
-                    datetime.datetime.fromtimestamp(item.get("time", 0), datetime.UTC)
-                    .date()
-                    .isoformat()
-                )
-                if any(
-                    "form submitted" in line.lower() and line[:10] > arrived
-                    for line in request.get("log", [])
-                ):
-                    continue
-            if kind == "bounced":
-                continue  # The request's current state covers bounces.
-            if kind in ("wants_id", "wants_details", "refused") and request["state"] in (
-                "answered",
-                "refused",
-            ):
-                continue  # The tool drafted a response or the request is refused.
+        if kind == "use_form":
+            return ref in form_refs or _form_submitted_after(request, item)
+        return _covered_by_request(request, kind)
 
-        if kind in ("received", "done", "no_record", "suppressed", "delayed"):
-            continue
-        if kind == "click_link":
-            action = (
-                "Confirm this request if the link in the original email belongs to the broker. "
-                "Confirmation links can expire quickly."
-            )
-        elif kind == "use_form":
-            action = "The broker asks you to use its online form."
-        elif kind in ("wants_id", "wants_details"):
-            action = "The broker asks for additional personal information. Review the request before sharing anything."
-        elif kind == "refused":
-            action = "The broker refused the request. Review its response."
-        elif kind == "moved":
-            action = (
-                "The broker suggested another contact address. Verify it on the broker's website."
+    def reply_form(self, item: dict[str, Any], request: dict[str, Any]) -> str:
+        return safe_url(item.get("form")) or safe_url(formcheck.request_form(self.state, request))
+
+    def reply_details(self, key: str, item: Any, request: Any) -> list[str]:
+        ref = item.get("ref")
+        kind = item.get("kind")
+        action = REPLY_ACTIONS.get(
+            kind, "Review this email; the tool could not determine whether it needs action."
+        )
+        details = [action, f"From: {item['sender']}", f"Subject: {item['subject']}"]
+        wants_form = bool(request) and kind == "use_form"
+        if wants_form:
+            details.append(self.reply_form(item, request))
+        if self.links:
+            details.append(
+                "View original email: "
+                + self.confirmations.link(self.state, "view", key, ref or "")
             )
         else:
-            action = "Review this email; the tool could not determine whether it needs action."
-
-        details = [
-            action,
-            f"From: {item['sender']}",
-            f"Subject: {item['subject']}",
-        ]
-        if request and kind == "use_form":
-            details.append(
-                safe_url(item.get("form")) or safe_url(formcheck.request_form(state, request))
-            )
-        if links:
-            details.append(
-                "View original email: " + confirmations.link(state, "view", key, ref or "")
-            )
-        else:
-            details.append(mail_link(profile, item.get("message_id"), item.get("subject", "")))
-        if links and request and kind == "use_form":
-            details.append(submit_link(key, ref))
+            details.append(mail_link(self.profile, item.get("message_id"), item.get("subject", "")))
+        if self.links and wants_form:
+            details.append(self.submit_link(key, ref))
         details.append(
-            dismiss_link(
+            self.dismiss_link(
                 key,
                 ref,
                 "Mark as handled" if kind == "click_link" else "Dismiss this reminder",
                 "When handled",
             )
         )
-        title = label(request) if request else "Unmatched email"
+        return details
+
+    def add_reply(self, key: str, item: Any, request: Any) -> None:
+        kind = item.get("kind")
+        details = self.reply_details(key, item, request)
+        title = self.label(request) if request else "Unmatched email"
         form = ""
         if request and kind in ("use_form", "bounced", "refused", "moved", "wants_id"):
-            form = safe_url(item.get("form")) or safe_url(formcheck.request_form(state, request))
-        add(
+            form = self.reply_form(item, request)
+        self.add(
             key,
             title + ": review reply",
             details,
-            ref if request else "",
+            item.get("ref") if request else "",
             kind or "unclear",
             form,
             bool(request) and (kind == "use_form" or records.form_waiting(request)),
         )
 
-    for request in requests.values():
-        ref = request["ref"]
-        if not active(request):
-            continue
-        if request["state"] in ("bounced", "form_blocked", "id_wall", "refused"):
-            descriptions = {
-                "bounced": "The email bounced. Find another contact address or form on the broker's website.",
-                "form_blocked": "This request is on hold because of a form problem. Check the broker's privacy page.",
-                "id_wall": "The broker requires an identity document. Decide whether to file a complaint or stop this request.",
-                "refused": "The broker refused again. Decide whether to file a complaint or stop this request.",
-            }
-            add(
-                f"{request['state']}-{ref}",
-                label(request) + ": needs attention",
+    def add_replies(self, form_refs: set[str]) -> None:
+        messages = sorted(
+            (
+                (key, item)
+                for key, item in self.data.get("messages", {}).items()
+                if not item.get("ignore")
+            ),
+            key=lambda pair: pair[1].get("time", 0),
+        )
+        items = [item for _, item in messages]
+        for index, (key, item) in enumerate(messages):
+            ref = item.get("ref")
+            request = self.requests.get(ref)
+            if ref and not request:
+                continue
+            if request and self.stale_reply(item, request, items[index + 1 :], form_refs):
+                continue
+            if item.get("kind") not in QUIET_REPLIES:
+                self.add_reply(key, item, request)
+
+    def add_attention(self) -> None:
+        for request in self.requests.values():
+            ref = request["ref"]
+            if not self.active(request) or request["state"] not in ATTENTION:
+                continue
+            key = f"{request['state']}-{ref}"
+            url = safe_url(addresses.form_url(self.brokers[request["broker"]]))
+            self.add(
+                key,
+                self.label(request) + ": needs attention",
                 [
-                    descriptions[request["state"]],
-                    safe_url(addresses.form_url(brokers[request["broker"]])),
-                    dismiss_link(
-                        f"{request['state']}-{ref}",
-                        ref,
-                        "Dismiss this reminder",
-                        "To dismiss this reminder",
+                    ATTENTION[request["state"]],
+                    url,
+                    self.dismiss_link(
+                        key, ref, "Dismiss this reminder", "To dismiss this reminder"
                     ),
                 ],
                 ref,
                 request["state"],
-                safe_url(addresses.form_url(brokers[request["broker"]])),
+                url,
             )
 
-    for complaint in complaints(state):
-        ref = complaint["ref"]
-        request = requests[ref]
-        if not active(request) or any(k.endswith("-" + ref) for k in seen - dismissed):
-            continue
-        key = "complaint-" + ref
-        add(
-            key,
-            label(request) + ": no resolution",
-            [
-                f"The broker {complaint['why']}.",
-                f"You can complain to {complaint['regulator']}. {clean(complaint['how'])}"
-                if complaint["regulator"]
-                else clean(complaint["how"]),
-                dismiss_link(key, ref, "Dismiss this reminder", "To dismiss this reminder"),
-            ],
-            ref,
-            "complaint",
-        )
-
-    automatic = os.environ.get("FDB_SCHEDULED_SEND", "false").lower() == "true"
-    pending = [item for item in records.unsent(state) if active(requests[item["ref"]])]
-    held = tracker.held(state)
-    failed = [item for item in pending if requests[item["ref"]].get("send_refused")]
-    manual = [
-        item
-        for item in pending
-        if not automatic
-        or item["ref"] in held
-        or (
-            item["label"] == "request"
-            and (
-                requests[item["ref"]].get("regional_batch") or tracker.needs_letters_warning(state)
+    def add_complaints(self) -> None:
+        for complaint in complaints(self.state):
+            ref = complaint["ref"]
+            request = self.requests[ref]
+            if not self.active(request) or any(
+                k.endswith("-" + ref) for k in self.seen - self.dismissed
+            ):
+                continue
+            key = "complaint-" + ref
+            self.add(
+                key,
+                self.label(request) + ": no resolution",
+                [
+                    f"The broker {complaint['why']}.",
+                    f"You can complain to {complaint['regulator']}. {clean(complaint['how'])}"
+                    if complaint["regulator"]
+                    else clean(complaint["how"]),
+                    self.dismiss_link(
+                        key, ref, "Dismiss this reminder", "To dismiss this reminder"
+                    ),
+                ],
+                ref,
+                "complaint",
             )
-        )
-    ]
-    if manual:
-        add(
-            "pending-mail",
-            f"{len(manual)} email(s) waiting for you to send",
-            [
-                f"Review: {CLI} pages",
-                f"Send: {CLI} send --limit 20",
-            ],
-            kind="pending",
-        )
-    if failed:
-        add(
-            "failed-mail",
-            f"{len(failed)} email(s) were refused by the mail server",
-            [
-                ", ".join(label(requests[item["ref"]]) for item in failed),
-                f"Review and retry: {CLI} send",
-            ],
-            kind="failed",
+
+    def needs_sending(self, item: dict[str, Any], held: dict[str, str]) -> bool:
+        if not self.automatic or item["ref"] in held:
+            return True
+        return item["label"] == "request" and bool(
+            self.requests[item["ref"]].get("regional_batch")
+            or tracker.needs_letters_warning(self.state)
         )
 
-    words = tracker.request_states(state)
-    counts: dict[str, int] = {}
-    for value in words.values():
-        counts[value] = counts.get(value, 0) + 1
+    def add_pending(self) -> None:
+        self.pending = [
+            item for item in records.unsent(self.state) if self.active(self.requests[item["ref"]])
+        ]
+        held = tracker.held(self.state)
+        failed = [item for item in self.pending if self.requests[item["ref"]].get("send_refused")]
+        manual = [item for item in self.pending if self.needs_sending(item, held)]
+        if manual:
+            self.add(
+                "pending-mail",
+                f"{len(manual)} email(s) waiting for you to send",
+                [
+                    f"Review: {CLI} pages",
+                    f"Send: {CLI} send --limit 20",
+                ],
+                kind="pending",
+            )
+        if failed:
+            self.add(
+                "failed-mail",
+                f"{len(failed)} email(s) were refused by the mail server",
+                [
+                    ", ".join(self.label(self.requests[item["ref"]]) for item in failed),
+                    f"Review and retry: {CLI} send",
+                ],
+                kind="failed",
+            )
 
-    lines: list[str] = []
-    if actions:
-        lines.append(f"ACTION NEEDED ({len(actions)})")
-        for number, (_, title, details) in enumerate(actions, 1):
+    def action_lines(self) -> list[str]:
+        if not self.actions:
+            return ["No manual actions needed this week."]
+        lines = [f"ACTION NEEDED ({len(self.actions)})"]
+        for number, (_, title, details) in enumerate(self.actions, 1):
             lines.extend(["", f"{number}. {title}"])
             lines.extend("   " + detail for detail in details)
-    else:
-        lines.append("No manual actions needed this week.")
+        return lines
 
-    previous = data.get("snapshot")
-    lines.extend(
-        [
-            "",
-            "CHANGES SINCE THE LAST DIGEST"
-            if previous is not None
-            else "CHANGES IN THE LAST 7 DAYS",
-        ]
-    )
-    changes: list[str] = []
-    drafts = 0
-    cutoff = datetime.datetime.fromtimestamp(now - 7 * 86400, datetime.UTC).date().isoformat()
-    for ref, request in requests.items():
-        if previous is not None:
-            changed = previous.get(ref) != request.get("state")
-        else:
-            changed = any(line[:10] >= cutoff for line in request.get("log", []))
-        if not changed:
-            continue
-        if request.get("state") == "draft" and request.get("via") != "form":
-            drafts += 1
-        else:
-            changes.append(f"- {label(request)}: {words.get(ref, request['state'])}")
-    if drafts:
-        changes.append(f"- Draft emails: {drafts}")
-    lines.extend(changes or ["- No changes."])
-
-    lines.extend(["", f"OVERALL STATUS ({len(requests)} requests)"])
-    for value, count in sorted(counts.items()):
-        lines.append(f"- {value}: {count}")
-    if automatic and pending:
-        lines.append(
-            f"- {len(pending)} email(s) remain queued; automatic sending is enabled for the weekly run."
+    def changes(self, previous: Any, words: dict[str, str]) -> list[str]:
+        changes: list[str] = []
+        drafts = 0
+        cutoff = (
+            datetime.datetime.fromtimestamp(self.now - 7 * 86400, datetime.UTC).date().isoformat()
         )
-    lines.append("")
-    body = "\n".join(lines)
-    if links:
-        lines.append("Action links open a confirmation page and expire after 30 days.")
-    if CLI in body:
-        lines.append("Run commands in the dashboard environment.")
-    lines.append(f"Dedicated mailbox: {profile['email']}")
-    if content is not None:
-        content.update(
-            actions=actions,
-            changes=changes or ["- No changes."],
-            changes_title=(
-                "Changes since the last digest"
+        for ref, request in self.requests.items():
+            if previous is not None:
+                changed = previous.get(ref) != request.get("state")
+            else:
+                changed = any(line[:10] >= cutoff for line in request.get("log", []))
+            if not changed:
+                continue
+            if request.get("state") == "draft" and request.get("via") != "form":
+                drafts += 1
+            else:
+                changes.append(f"- {self.label(request)}: {words.get(ref, request['state'])}")
+        if drafts:
+            changes.append(f"- Draft emails: {drafts}")
+        return changes or ["- No changes."]
+
+    def add_footer(self, lines: list[str]) -> None:
+        body = "\n".join(lines)
+        if self.links:
+            lines.append("Action links open a confirmation page and expire after 30 days.")
+        if CLI in body:
+            lines.append("Run commands in the dashboard environment.")
+        lines.append(f"Dedicated mailbox: {self.profile['email']}")
+
+    def render(self, content: dict[str, Any] | None) -> tuple[str, str]:
+        words = tracker.request_states(self.state)
+        counts: dict[str, int] = {}
+        for value in words.values():
+            counts[value] = counts.get(value, 0) + 1
+
+        previous = self.data.get("snapshot")
+        changes = self.changes(previous, words)
+        notes: list[str] = []
+        if self.automatic and self.pending:
+            notes.append(
+                f"{len(self.pending)} email(s) remain queued; automatic sending is enabled for the weekly run."
+            )
+
+        lines = self.action_lines()
+        lines.extend(
+            [
+                "",
+                "CHANGES SINCE THE LAST DIGEST"
                 if previous is not None
-                else "Changes in the last 7 days"
-            ),
-            total=len(requests),
-            counts=counts,
-            notes=[
-                f"{len(pending)} email(s) remain queued; automatic sending is enabled for the weekly run."
+                else "CHANGES IN THE LAST 7 DAYS",
             ]
-            if automatic and pending
-            else [],
-            footer=body_footer(lines),
         )
-    subject = (
-        f"Data broker weekly digest: {len(actions)} action(s) needed"
-        if actions
-        else "Data broker weekly digest: no action needed"
-    )
-    return subject, "\n".join(lines) + "\n"
+        lines.extend(changes)
+        lines.extend(["", f"OVERALL STATUS ({len(self.requests)} requests)"])
+        lines.extend(f"- {value}: {count}" for value, count in sorted(counts.items()))
+        lines.extend("- " + note for note in notes)
+        lines.append("")
+        self.add_footer(lines)
+
+        if content is not None:
+            content.update(
+                actions=self.actions,
+                changes=changes,
+                changes_title=(
+                    "Changes since the last digest"
+                    if previous is not None
+                    else "Changes in the last 7 days"
+                ),
+                total=len(self.requests),
+                counts=counts,
+                notes=notes,
+                footer=body_footer(lines),
+            )
+        subject = (
+            f"Data broker weekly digest: {len(self.actions)} action(s) needed"
+            if self.actions
+            else "Data broker weekly digest: no action needed"
+        )
+        return subject, "\n".join(lines) + "\n"
+
+
+def build(
+    state: dict[str, Any],
+    data: dict[str, Any],
+    issues: Sequence[str] = (),
+    active_keys: set[str] | None = None,
+    content: dict[str, Any] | None = None,
+    structured: list[dict[str, Any]] | None = None,
+) -> tuple[str, str]:
+    digest = _Digest(state, data, active_keys, structured)
+    for issue in issues:
+        digest.add(short_id("issue", issue), "Check the weekly run", [issue], kind="issue")
+    digest.add_replies(digest.add_forms())
+    digest.add_attention()
+    digest.add_complaints()
+    digest.add_pending()
+    return digest.render(content)
 
 
 def body_footer(lines: list[str]) -> list[str]:
@@ -610,31 +690,153 @@ def body_footer(lines: list[str]) -> list[str]:
     return lines[last_blank + 1 :]
 
 
-def html_body(body: str, content: dict[str, Any] | None = None) -> str:
-    """Render the digest as a lightly styled email with inline styles."""
-    if content is None:
-        raise ValueError("Structured digest content is required.")
+def _anchor(url: str, text: str) -> str:
+    return (
+        f'<a href="{html.escape(url, quote=True)}" '
+        f'style="color:#1d4ed8;text-decoration:underline;">{html.escape(text)}</a>'
+    )
 
+
+def _linked(text: str) -> str:
+    parts = re.split(r"(https?://\S+)", text)
+    return "".join(
+        _anchor(part, part) if index % 2 else html.escape(part) for index, part in enumerate(parts)
+    )
+
+
+def _section(title: str) -> str:
+    return (
+        '<h2 style="margin:28px 0 12px;font-size:17px;line-height:1.3;'
+        f'font-weight:600;color:#111827;">{html.escape(title)}</h2>'
+    )
+
+
+def _heading(title: str) -> str:
+    esc = html.escape
+    match = re.fullmatch(r"(.+) \[(req-[0-9a-f]{8})\]: (.+)", title)
+    if not match:
+        return (
+            '<h3 style="margin:0 0 12px;font-size:16px;line-height:1.4;'
+            f'font-weight:600;color:#111827;">{esc(title)}</h3>'
+        )
+    company, ref, task = match.groups()
+    return (
+        '<h3 style="margin:0 0 3px;font-size:16px;line-height:1.4;'
+        f'font-weight:600;color:#111827;">{esc(company)}</h3>'
+        '<div style="margin:0 0 12px;font-size:13px;color:#6b7280;">'
+        f"{esc(task[:1].upper() + task[1:])} &nbsp;·&nbsp; {esc(ref)}</div>"
+    )
+
+
+def _button(label: str, url: str) -> str:
+    style = (
+        "display:inline-block;margin:0 6px 6px 0;padding:8px 12px;"
+        "border-radius:6px;font-size:13px;line-height:1.3;"
+        "font-weight:600;text-decoration:none;"
+    )
+    if label != "Dismiss this reminder":
+        style += "background:#1d4ed8;border:1px solid #1d4ed8;color:#ffffff;"
+    else:
+        style += "background:#ffffff;border:1px solid #d1d5db;color:#374151;"
+    return f'<a href="{html.escape(url, quote=True)}" style="{style}">{html.escape(label)}</a>'
+
+
+def _url_line(url: str) -> str:
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.netloc in ("mail.google.com", "accounts.google.com"):
+        rendered = _anchor(url, "View original email in Gmail")
+    else:
+        rendered = (
+            _anchor(url, "Open broker website")
+            + '<span style="color:#6b7280;font-size:13px;"> &nbsp;'
+            + html.escape(parsed.netloc)
+            + "</span>"
+        )
+    return f'<div style="margin:0 0 8px;">{rendered}</div>'
+
+
+def _detail(detail: str) -> str:
+    esc = html.escape
+    if detail.startswith("View original email: "):
+        url = detail.removeprefix("View original email: ")
+        return '<div style="margin:0 0 8px;">' + _anchor(url, "View original email") + "</div>"
+    if re.fullmatch(r"https?://\S+", detail):
+        return _url_line(detail)
+    if detail.startswith(("From: ", "Subject: ")):
+        key, value = detail.split(": ", 1)
+        return (
+            '<div style="margin:0 0 4px;font-size:13px;color:#6b7280;">'
+            f'<span style="font-weight:600;">{esc(key)}:</span> {esc(value)}</div>'
+        )
+    if CLI in detail:
+        return (
+            '<div style="margin:8px 0 0;font-size:13px;color:#374151;">'
+            + _linked(detail)
+            + "</div>"
+        )
+    return f'<div style="margin:0 0 10px;color:#374151;">{_linked(detail)}</div>'
+
+
+def _card(title: str, details: list[str]) -> str:
+    card = [_heading(title)]
+    buttons: list[str] = []
+    for detail in details:
+        action = re.fullmatch(
+            r"(I submitted the form|Dismiss this reminder|Mark as handled): (https?://\S+)",
+            detail,
+        )
+        if action:
+            buttons.append(_button(action[1], action[2]))
+        else:
+            card.append(_detail(detail))
+    if buttons:
+        card.append(
+            '<div style="margin-top:14px;padding-top:12px;'
+            'border-top:1px solid #f0f0f0;">' + "".join(buttons) + "</div>"
+        )
+    return (
+        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
+        'style="width:100%;border-collapse:separate;margin:0 0 12px;">'
+        '<tr><td style="padding:16px;background:#ffffff;border:1px solid #e5e7eb;'
+        "border-radius:8px;font-size:14px;line-height:1.5;overflow-wrap:anywhere;"
+        'word-break:break-word;">' + "".join(card) + "</td></tr></table>"
+    )
+
+
+def _table(rows: list[tuple[str, str]]) -> str:
+    rendered: list[str] = []
+    for left, right in rows:
+        rendered.append(
+            '<tr><td style="padding:9px 12px 9px 0;border-bottom:1px solid #eeeeee;'
+            f'vertical-align:top;color:#374151;">{left}</td>'
+            '<td align="right" style="padding:9px 0;border-bottom:1px solid #eeeeee;'
+            f'vertical-align:top;color:#374151;">{right}</td></tr>'
+        )
+    return (
+        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
+        'style="width:100%;border-collapse:collapse;font-size:14px;line-height:1.5;">'
+        + "".join(rendered)
+        + "</table>"
+    )
+
+
+def _change_row(change: str) -> tuple[str, str]:
+    esc = html.escape
+    match = re.fullmatch(r"- (.+) \[(req-[0-9a-f]{8})\]: (.+)", change)
+    if not match:
+        return esc(change.removeprefix("- ")), ""
+    company, ref, status = match.groups()
+    return (
+        f'<span style="font-weight:600;color:#111827;">{esc(company)}</span>'
+        f'<br><span style="font-size:12px;color:#6b7280;">{esc(ref)}</span>',
+        esc(status[:1].upper() + status[1:]),
+    )
+
+
+def html_body(content: dict[str, Any]) -> str:
+    """Render the digest as a lightly styled email with inline styles."""
     esc = html.escape
     font = "-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif"
-
-    def anchor(url: str, text: str, style: str = "") -> str:
-        return (
-            f'<a href="{esc(url, quote=True)}" '
-            f'style="color:#1d4ed8;text-decoration:underline;{style}">{esc(text)}</a>'
-        )
-
-    def linked(text: str) -> str:
-        parts = re.split(r"(https?://\S+)", text)
-        return "".join(
-            anchor(part, part) if index % 2 else esc(part) for index, part in enumerate(parts)
-        )
-
-    def section(title: str) -> str:
-        return (
-            '<h2 style="margin:28px 0 12px;font-size:17px;line-height:1.3;'
-            f'font-weight:600;color:#111827;">{esc(title)}</h2>'
-        )
 
     output: list[str] = [
         (
@@ -648,140 +850,28 @@ def html_body(body: str, content: dict[str, Any] | None = None) -> str:
 
     actions: list[tuple[str, str, list[str]]] = content["actions"]
     if actions:
-        output.append(section(f"Action needed ({len(actions)})"))
+        output.append(_section(f"Action needed ({len(actions)})"))
     else:
         output.append(
             '<p style="margin:24px 0 0;padding:14px 16px;background:#f0fdf4;'
             'border:1px solid #dcfce7;border-radius:8px;color:#166534;">'
             "No manual actions needed this week.</p>"
         )
+    output.extend(_card(title, details) for _, title, details in actions)
 
-    for _, title, details in actions:
-        match = re.fullmatch(r"(.+) \[(req-[0-9a-f]{8})\]: (.+)", title)
-        if match:
-            company, ref, task = match.groups()
-            heading = (
-                '<h3 style="margin:0 0 3px;font-size:16px;line-height:1.4;'
-                f'font-weight:600;color:#111827;">{esc(company)}</h3>'
-                '<div style="margin:0 0 12px;font-size:13px;color:#6b7280;">'
-                f"{esc(task[:1].upper() + task[1:])} &nbsp;·&nbsp; {esc(ref)}</div>"
-            )
-        else:
-            heading = (
-                '<h3 style="margin:0 0 12px;font-size:16px;line-height:1.4;'
-                f'font-weight:600;color:#111827;">{esc(title)}</h3>'
-            )
-        card = [heading]
-        buttons: list[str] = []
-        for detail in details:
-            action = re.fullmatch(
-                r"(I submitted the form|Dismiss this reminder|Mark as handled): (https?://\S+)",
-                detail,
-            )
-            if action:
-                primary = action[1] != "Dismiss this reminder"
-                style = (
-                    "display:inline-block;margin:0 6px 6px 0;padding:8px 12px;"
-                    "border-radius:6px;font-size:13px;line-height:1.3;"
-                    "font-weight:600;text-decoration:none;"
-                )
-                if primary:
-                    style += "background:#1d4ed8;border:1px solid #1d4ed8;color:#ffffff;"
-                else:
-                    style += "background:#ffffff;border:1px solid #d1d5db;color:#374151;"
-                buttons.append(
-                    f'<a href="{esc(action[2], quote=True)}" style="{style}">{esc(action[1])}</a>'
-                )
-                continue
-
-            if detail.startswith("View original email: "):
-                url = detail.removeprefix("View original email: ")
-                card.append(
-                    '<div style="margin:0 0 8px;">' + anchor(url, "View original email") + "</div>"
-                )
-                continue
-
-            if re.fullmatch(r"https?://\S+", detail):
-                parsed = urllib.parse.urlsplit(detail)
-                if parsed.netloc in ("mail.google.com", "accounts.google.com"):
-                    rendered = anchor(detail, "View original email in Gmail")
-                else:
-                    rendered = (
-                        anchor(detail, "Open broker website")
-                        + '<span style="color:#6b7280;font-size:13px;"> &nbsp;'
-                        + esc(parsed.netloc)
-                        + "</span>"
-                    )
-                card.append(f'<div style="margin:0 0 8px;">{rendered}</div>')
-            elif detail.startswith(("From: ", "Subject: ")):
-                key, value = detail.split(": ", 1)
-                card.append(
-                    '<div style="margin:0 0 4px;font-size:13px;color:#6b7280;">'
-                    f'<span style="font-weight:600;">{esc(key)}:</span> {esc(value)}</div>'
-                )
-            elif CLI in detail:
-                card.append(
-                    '<div style="margin:8px 0 0;font-size:13px;color:#374151;">'
-                    + linked(detail)
-                    + "</div>"
-                )
-            else:
-                card.append(f'<div style="margin:0 0 10px;color:#374151;">{linked(detail)}</div>')
-        if buttons:
-            card.append(
-                '<div style="margin-top:14px;padding-top:12px;'
-                'border-top:1px solid #f0f0f0;">' + "".join(buttons) + "</div>"
-            )
-        output.append(
-            '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
-            'style="width:100%;border-collapse:separate;margin:0 0 12px;">'
-            '<tr><td style="padding:16px;background:#ffffff;border:1px solid #e5e7eb;'
-            "border-radius:8px;font-size:14px;line-height:1.5;overflow-wrap:anywhere;"
-            'word-break:break-word;">' + "".join(card) + "</td></tr></table>"
-        )
-
-    def table(rows: list[tuple[str, str]]) -> str:
-        rendered: list[str] = []
-        for left, right in rows:
-            rendered.append(
-                '<tr><td style="padding:9px 12px 9px 0;border-bottom:1px solid #eeeeee;'
-                f'vertical-align:top;color:#374151;">{left}</td>'
-                '<td align="right" style="padding:9px 0;border-bottom:1px solid #eeeeee;'
-                f'vertical-align:top;color:#374151;">{right}</td></tr>'
-            )
-        return (
-            '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
-            'style="width:100%;border-collapse:collapse;font-size:14px;line-height:1.5;">'
-            + "".join(rendered)
-            + "</table>"
-        )
-
-    output.append(section(content["changes_title"]))
-    change_rows: list[tuple[str, str]] = []
-    for change in content["changes"]:
-        match = re.fullmatch(r"- (.+) \[(req-[0-9a-f]{8})\]: (.+)", change)
-        if match:
-            company, ref, status = match.groups()
-            change_rows.append(
-                (
-                    (
-                        f'<span style="font-weight:600;color:#111827;">{esc(company)}</span>'
-                        f'<br><span style="font-size:12px;color:#6b7280;">{esc(ref)}</span>'
-                    ),
-                    esc(status[:1].upper() + status[1:]),
-                )
-            )
-        else:
-            change_rows.append((esc(change.removeprefix("- ")), ""))
-    output.append(table(change_rows))
-
-    output.append(section(f"Overall status ({content['total']} requests)"))
+    output.extend(
+        [
+            _section(content["changes_title"]),
+            _table([_change_row(change) for change in content["changes"]]),
+            _section(f"Overall status ({content['total']} requests)"),
+        ]
+    )
     status_rows = [
         (esc(value[:1].upper() + value[1:]), f"<strong>{count}</strong>")
         for value, count in sorted(content["counts"].items())
     ]
     if status_rows:
-        output.append(table(status_rows))
+        output.append(_table(status_rows))
     for note in content["notes"]:
         output.append(f'<p style="margin:10px 0 0;font-size:13px;color:#6b7280;">{esc(note)}</p>')
 
@@ -822,7 +912,7 @@ def render(
     subject, body = build(state, data, issues, content=content)
     if url:
         return summary.render(state, data, issues, content, url)
-    return subject, body, html_body(body, content)
+    return subject, body, html_body(content)
 
 
 def run(send: bool = False, issues: Sequence[str] = ()) -> int:
@@ -863,7 +953,7 @@ def run(send: bool = False, issues: Sequence[str] = ()) -> int:
 
 def set_recipient(address: str) -> int:
     address = address.strip()
-    if not re.fullmatch(r"[^@\s<>,]+@[^@\s<>,]+\.[^@\s<>,]+", address):
+    if not re.fullmatch(r"[^@\s<>,]+@[^@\s<>,][^@.\s<>,]*\.[^@\s<>,]+", address):
         raise ValueError("Enter one email address for the weekly digest.")
     with core.person():
         data = load()

@@ -11,6 +11,8 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as PersonRouteImport } from './routes/$person'
+import { Route as AdminRouteImport } from './routes/admin'
+import { Route as InviteRouteImport } from './routes/invite'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -22,31 +24,49 @@ const PersonRoute = PersonRouteImport.update({
   path: '/$person',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AdminRoute = AdminRouteImport.update({
+  id: '/admin',
+  path: '/admin',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const InviteRoute = InviteRouteImport.update({
+  id: '/invite',
+  path: '/invite',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/$person': typeof PersonRoute
+  '/admin': typeof AdminRoute
+  '/invite': typeof InviteRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/$person': typeof PersonRoute
+  '/admin': typeof AdminRoute
+  '/invite': typeof InviteRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/$person': typeof PersonRoute
+  '/admin': typeof AdminRoute
+  '/invite': typeof InviteRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/$person'
+  fullPaths: '/' | '/$person' | '/admin' | '/invite'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/$person'
-  id: '__root__' | '/' | '/$person'
+  to: '/' | '/$person' | '/admin' | '/invite'
+  id: '__root__' | '/' | '/$person' | '/admin' | '/invite'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   PersonRoute: typeof PersonRoute
+  AdminRoute: typeof AdminRoute
+  InviteRoute: typeof InviteRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -65,12 +85,28 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PersonRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/admin': {
+      id: '/admin'
+      path: '/admin'
+      fullPath: '/admin'
+      preLoaderRoute: typeof AdminRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/invite': {
+      id: '/invite'
+      path: '/invite'
+      fullPath: '/invite'
+      preLoaderRoute: typeof InviteRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   PersonRoute: PersonRoute,
+  AdminRoute: AdminRoute,
+  InviteRoute: InviteRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

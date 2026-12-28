@@ -95,30 +95,29 @@ class Imap:
         stamp = time.mktime(arrived)
         return sender, subject, ident, stamp, thread, lambda: self._download(box, number)
 
+    def _search(self, box: Any, folder: str, criteria: list[str]) -> Iterator[Message]:
+        if box.select(folder, readonly=True)[0] != "OK":
+            return
+        status, found = box.search(None, *criteria)
+        numbers: list[bytes] = (found[0] or b"").split() if status == "OK" else []
+        for start in range(0, len(numbers), 500):
+            items: list[Any] = box.fetch(b",".join(numbers[start : start + 500]), HEADERS)[1] or []
+            for item in items:
+                if not isinstance(item, tuple):
+                    continue
+                message = self._read(box, cast("tuple[bytes, bytes]", item))
+                if message:
+                    yield message
+
     def messages(self, since: float, until: float | None = None) -> Iterator[Message]:
         criteria = ["SINCE", inbound.imap_day(since)]
         if until is not None:
             criteria += ["BEFORE", inbound.imap_day(until + 3 * 86400)]
         with self._session() as box:
             for folder in self._folders(box):
-                if box.select(folder, readonly=True)[0] != "OK":
-                    continue
-                status, found = box.search(None, *criteria)
-                numbers: list[bytes] = (found[0] or b"").split() if status == "OK" else []
-                for start in range(0, len(numbers), 500):
-                    items: list[Any] = (
-                        box.fetch(b",".join(numbers[start : start + 500]), HEADERS)[1] or []
-                    )
-                    for item in items:
-                        if not isinstance(item, tuple):
-                            continue
-                        message = self._read(box, cast("tuple[bytes, bytes]", item))
-                        if (
-                            message
-                            and message[3] >= since
-                            and (until is None or message[3] <= until)
-                        ):
-                            yield message
+                for message in self._search(box, folder, criteria):
+                    if message[3] >= since and (until is None or message[3] <= until):
+                        yield message
 
     def send(self, message: EmailMessage) -> None:
         if not outbound.smtp_host(self.profile):

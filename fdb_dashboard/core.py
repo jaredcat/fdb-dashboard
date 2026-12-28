@@ -9,10 +9,13 @@ import json
 import os
 import threading
 from collections.abc import Generator
+from email.message import Message
 from pathlib import Path
 from typing import Any
 
 from fuck_data_brokers import errors, mailsettings, storage, vault
+
+from . import config
 
 _lock = threading.RLock()
 _keychain = vault.access
@@ -25,6 +28,16 @@ class Unavailable(Exception):  # noqa: N818 - reads as the HTTP status
     def __init__(self, message: str, status: int = 410) -> None:
         super().__init__(message)
         self.status = status
+
+
+def cookie(headers: Message, name: str) -> str:
+    """One cookie's value. Another site's malformed cookie must not hide ours."""
+    found = ""
+    for part in headers.get("Cookie", "").split(";"):
+        key, _, value = part.strip().partition("=")
+        if key == name:
+            found = value.strip().strip('"')
+    return found
 
 
 def _credential_path() -> Path:
@@ -81,21 +94,35 @@ def instance_gmail_secret() -> str:
         return os.environ.get("FDB_GMAIL_CLIENT_SECRET", "")
 
 
-def _load_client_secret(instance_secret: str | None):
+def gmail_client() -> tuple[str, str]:
+    """The shared Gmail client's ID and secret, from the environment or saved by an admin."""
     client_id = os.environ.get("FDB_GMAIL_CLIENT_ID", "").strip()
-    data = read_credentials()
     if client_id:
+        return client_id, instance_gmail_secret().strip()
+    stored = config.oauth_client("gmail")
+    return stored.get("client_id", ""), stored.get("client_secret", "")
+
+
+def _load_client_secret() -> None:
+    data = read_credentials()
+    client_id, secret = gmail_client()
+    if os.environ.get("FDB_GMAIL_CLIENT_ID", "").strip():
         os.environ.pop("FDB_GMAIL_CLIENT_SECRET", None)
+    if not client_id and not data.get("client_secret"):
+        return
+    try:
         settings = mailsettings.load()
-        if (
-            instance_secret
-            and settings.get("transport") == "gmail"
-            and settings.get("client_id") == client_id
-        ):
-            os.environ["FDB_GMAIL_CLIENT_SECRET"] = instance_secret
+    except errors.Oops:
+        return  # The mailbox step reports unreadable settings and can clear them.
+    if (
+        client_id
+        and secret
+        and settings.get("transport") == "gmail"
+        and settings.get("client_id") == client_id
+    ):
+        os.environ["FDB_GMAIL_CLIENT_SECRET"] = secret
     if not data.get("client_secret"):
         return
-    settings = mailsettings.load()
     if not settings or settings.get("client_id") == data.get("client_id"):
         os.environ["FDB_GMAIL_CLIENT_SECRET"] = data["client_secret"]
 
@@ -106,7 +133,7 @@ def person(home: str | Path | None = None, shared: bool = False) -> Generator[No
 
     shared=True means other people use this process, so secrets from the
     environment must not follow into their data. The Gmail client secret is
-    the exception for people who use the client named by FDB_GMAIL_CLIENT_ID.
+    the exception for people who use this instance's shared Gmail client.
     """
     global _instance_secret, _depth
     with _lock:
@@ -121,7 +148,7 @@ def person(home: str | Path | None = None, shared: bool = False) -> Generator[No
                 for name in SECRETS:
                     os.environ.pop(name, None)
             with storage.one_at_a_time():
-                _load_client_secret(_instance_secret)
+                _load_client_secret()
                 yield
         finally:
             _depth -= 1

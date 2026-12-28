@@ -105,15 +105,18 @@ def skip(state: dict[str, Any], key: str, undo: bool = False) -> None:
     state["skip"] = sorted(skipped)
     if undo:
         return
-    for ref, request in list(state["requests"].items()):
+    unsent: list[str] = []
+    for ref, request in state["requests"].items():
         if request["broker"] != key or request["state"] != "draft":
             continue
         if not request["sent_at"]:
-            del state["requests"][ref]
+            unsent.append(ref)
         elif request.get("via") != "form":
             # Upstream still sends a redrafted letter of a skipped broker.
             request["state"] = "sent"
             records.log(request, "Letter to the new address set aside, not sent.")
+    for ref in unsent:
+        del state["requests"][ref]
     records.clear_mail(
         state,
         lambda m: m["ref"] in state["requests"] and state["requests"][m["ref"]]["broker"] == key,
