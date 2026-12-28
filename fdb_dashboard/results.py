@@ -1,7 +1,7 @@
 """Upstream commands run for the dashboard, with results the web app can show."""
 
 import re
-from typing import Any
+from typing import Any, cast
 
 from fuck_data_brokers import (
     errors,
@@ -487,7 +487,7 @@ def refresh_brokers(state: State) -> dict[str, Any]:
             f"{_count(done['dropped'], 'broker')} left the list. Earlier requests are kept."
         )
     if not regions.region(state["profile"]):
-        notes.append(registry.REGISTRY_CREDIT.replace("\n", " "))
+        notes.append(cast(str, registry.REGISTRY_CREDIT).replace("\n", " "))
     return _result(
         f"The list now has {_count(done['in_registry'], 'broker')}, {done['new']} of them new.",
         notes=notes,

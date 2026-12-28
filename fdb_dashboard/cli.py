@@ -168,7 +168,8 @@ def connect_gmail() -> int:
     secret = core.instance_gmail_secret() or core.gmail_client()[1]
     if not os.environ.get("FDB_GMAIL_CLIENT_SECRET") and secret:
         os.environ["FDB_GMAIL_CLIENT_SECRET"] = secret
-    return upstream.main(["setup", "--mail", "gmail", "--remember"])
+    result = upstream.main(["setup", "--mail", "gmail", "--remember"])
+    return 0 if result is None else result
 
 
 def run(args: argparse.Namespace) -> int:

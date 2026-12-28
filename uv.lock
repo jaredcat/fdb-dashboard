@@ -206,7 +206,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "fuck-data-brokers", specifier = "==1.0.0.post202612271848" },
+    { name = "fuck-data-brokers", specifier = "==1.0.0.post202612281558" },
     { name = "pyjwt", extras = ["crypto"], specifier = ">=2.15.1" },
 ]
 
@@ -218,11 +218,11 @@ dev = [
 
 [[package]]
 name = "fuck-data-brokers"
-version = "1.0.0.post202612271848"
+version = "1.0.0.post202612281558"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/e1/00/31b92d1f24e3438654406ed54f65a3e9b9e634c04e383d012599b156f6b5/fuck_data_brokers-1.0.0.post202612271848.tar.gz", hash = "sha256:9c602377ccb45fd709c1737c63bd76fec7dc91404b768bb5589471d042233b1f", size = 664724, upload-time = "2026-12-27T18:48:53.3Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/30/39/47f180425d32f55aa600ef5895e705aff6578153ca87cda9fe44f59c6150/fuck_data_brokers-1.0.0.post202612281558.tar.gz", hash = "sha256:14a5c36f24f0cd8525f721973cb1024e7f54259b8834d949d9367a6f9660b113", size = 680182, upload-time = "2026-12-28T15:59:19.046Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/e6/86/877d030d5623261e419067cd37e30a3cc6ecaca09f202c934bea9f560f13/fuck_data_brokers-1.0.0.post202612271848-py3-none-any.whl", hash = "sha256:5b92d2b544accea2b42f22a8755b27c9e1ff0b783e1273fb7ef26584495d89aa", size = 437595, upload-time = "2026-12-27T18:48:51.857Z" },
+    { url = "https://files.pythonhosted.org/packages/e4/95/f8995ea07bec720f147e79d89227037c6218837d3fb4e5b63345964eac59/fuck_data_brokers-1.0.0.post202612281558-py3-none-any.whl", hash = "sha256:25495e9f3ad83573dfaca0c5fdf940a79f91ab6d1f2fef19b0d3495f48277b04", size = 449014, upload-time = "2026-12-28T15:59:17.786Z" },
 ]
 
 [[package]]

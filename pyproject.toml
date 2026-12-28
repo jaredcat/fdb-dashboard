@@ -8,7 +8,7 @@ requires-python = ">=3.11"
 # Pinned exactly: the dashboard calls upstream's internal Python modules and
 # shares state.json with scheduled runs of the same release.
 dependencies = [
-    "fuck-data-brokers==1.0.0.post202612271848",
+    "fuck-data-brokers==1.0.0.post202612281558",
     "pyjwt[crypto]>=2.15.1",
 ]
 
@@ -36,13 +36,8 @@ select = ["E", "W", "F", "I", "N", "UP", "B", "BLE", "C4", "PTH", "RET", "RUF", 
 # The formatter owns line length; long user-facing sentences stay on one line.
 ignore = ["E501"]
 
-[tool.ruff.lint.per-file-ignores]
-# Stubs keep upstream's names.
-"typings/**" = ["N818"]
-
 [tool.basedpyright]
 include = ["fdb_dashboard", "pytests"]
 typeCheckingMode = "strict"
 venvPath = "."
 venv = ".venv"
-stubPath = "typings"
