@@ -200,6 +200,7 @@ export function Brokers({
     <div className="alert" role="alert">
       <span>{error}</span>
       <button
+        type="button"
         onClick={() => {
           setAttempt((n) => n + 1);
         }}
@@ -234,6 +235,7 @@ export function Brokers({
         </label>
         {!list.regional && (
           <button
+            type="button"
             onClick={() => {
               run(newBrokerCommand);
             }}
@@ -242,6 +244,7 @@ export function Brokers({
           </button>
         )}
         <button
+          type="button"
           disabled={demo}
           title={
             demo ? "The demo doesn't download the broker list." : undefined
@@ -270,13 +273,10 @@ export function Brokers({
                       run(policyCommand(policy));
                     }}
                   />
-                  <span>
-                    <strong>{words.label}</strong>
-                    <span className="muted">
-                      {words.about}{" "}
-                      {plural(policy.count, "company", "companies")} on your
-                      list.
-                    </span>
+                  <strong>{words.label}</strong>
+                  <span className="muted">
+                    {words.about} {plural(policy.count, "company", "companies")}{" "}
+                    on your list.
                   </span>
                 </label>
               </li>
@@ -309,6 +309,7 @@ export function Brokers({
                   </External>
                   {p.write && (
                     <button
+                      type="button"
                       onClick={() => {
                         run(writeCommand(p, true));
                       }}
@@ -382,6 +383,7 @@ export function Brokers({
                 <div className="buttons broker-actions">
                   {b.write && (
                     <button
+                      type="button"
                       onClick={() => {
                         run(writeCommand(b, b.platform));
                       }}
@@ -391,6 +393,7 @@ export function Brokers({
                   )}
                   {latest && (
                     <button
+                      type="button"
                       onClick={() => {
                         openRequest(latest);
                       }}
@@ -400,6 +403,7 @@ export function Brokers({
                   )}
                   {!list.regional && (
                     <button
+                      type="button"
                       onClick={() => {
                         run(correctCommand(b));
                       }}
@@ -408,6 +412,7 @@ export function Brokers({
                     </button>
                   )}
                   <button
+                    type="button"
                     onClick={() => {
                       run(skipCommand(b));
                     }}

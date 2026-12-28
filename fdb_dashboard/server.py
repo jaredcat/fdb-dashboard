@@ -16,7 +16,7 @@ import urllib.parse
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from email.message import Message
-from http.cookies import SimpleCookie
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
@@ -24,7 +24,7 @@ from typing import Any, cast
 
 from fuck_data_brokers import errors
 
-from . import actions, brokers, config, core, demo, model, oidc, onboarding, writes
+from . import actions, brokers, config, core, demo, mailsetup, model, oidc, onboarding, writes
 from .core import Unavailable
 
 SESSION_SECONDS = 7 * 86400
@@ -247,6 +247,7 @@ class Server(ThreadingHTTPServer):
             "fdb": installed("fuck-data-brokers"),
         }
         self.slots = threading.BoundedSemaphore(4)
+        self.flows = mailsetup.Flows()
         super().__init__(address, Handler)
 
     def person(self, slug: str) -> AbstractContextManager[None]:
@@ -400,6 +401,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, result, cookie=cookie)
         user = auth.user(self.client_address[0], self.headers)
         groups = auth.memberships(self.headers) if user else []
+        callback = re.fullmatch(r"/api/oauth/(gmail|graph)/callback", path)
+        if self.command == "GET" and callback:
+            return self.mail_callback(callback.group(1), user, groups)
         # The web app asks this before sign-in, to learn which sign-in to show.
         if not user and not (reading and path == "/api/session"):
             raise Unavailable("Sign in to continue.", 401)
@@ -420,7 +424,8 @@ class Handler(BaseHTTPRequestHandler):
                 },
             )
         match = re.fullmatch(
-            r"/api/people/([^/]+)(?:/(refresh|action|command|brokers|profile|email/[^/]+))?", path
+            r"/api/people/([^/]+)(?:/(refresh|action|command|brokers|profile|mail|mail/oauth/start|mail/smtp|mail/disconnect|email/[^/]+))?",
+            path,
         )
         if not match:
             raise Unavailable("Not found.", 404)
@@ -444,6 +449,8 @@ class Handler(BaseHTTPRequestHandler):
                     slug, lambda: onboarding.save(values), create=values["accept_policy"]
                 ),
             )
+        if operation.startswith("mail"):
+            return self.mail(slug, operation, cast("str", user))
         if reading and operation.startswith("email/"):
             key = urllib.parse.unquote(operation[6:])
             return self.send(
@@ -459,6 +466,86 @@ class Handler(BaseHTTPRequestHandler):
             }[operation]
             return self.send(200, server.run_for(slug, work))
         raise Unavailable("Not found.", 404)
+
+    def mail_base(self) -> str:
+        public = cast("Server", self.server).auth.public
+        return mailsetup.callback_base(public, self.headers.get("Host", ""))
+
+    def owner(self, user: str) -> str:
+        auth = cast("Server", self.server).auth
+        if auth.mode == "proxy":
+            return "proxy:" + user
+        data = auth.session(self.headers)
+        return f"{data['id']}:{user}" if data else ""
+
+    def mail(self, slug: str, operation: str, user: str) -> None:
+        server = cast("Server", self.server)
+        base = self.mail_base()
+        if self.command in ("GET", "HEAD") and operation == "mail":
+            return self.send(200, server.run_for(slug, lambda: mailsetup.status(base)))
+        if self.command != "POST" or operation == "mail":
+            raise Unavailable("Not found.", 404)
+        body = self.body()
+        if operation == "mail/oauth/start":
+            owner = self.owner(user)
+            url, browser = cast(
+                "tuple[str, str]",
+                server.run_for(
+                    slug, lambda: mailsetup.start(server.flows, slug, owner, base, body)
+                ),
+            )
+            cookie = mailsetup.flow_cookie(browser, base.startswith("https:"))
+            return self.send(200, {"url": url}, cookie=cookie)
+        if operation == "mail/smtp":
+            values = mailsetup.check_smtp(body)
+            settings, options = cast(
+                "tuple[dict[str, Any], dict[str, dict[str, Any]]]",
+                server.run_for(slug, lambda: mailsetup.prepare_smtp(values)),
+            )
+            credential = mailsetup.test_smtp(options, values)
+            return self.send(
+                200, server.run_for(slug, lambda: mailsetup.save_smtp(settings, credential, base))
+            )
+        if body:
+            raise Unavailable("Invalid request.", 400)
+        token = cast("str", server.run_for(slug, mailsetup.disconnect))
+        message = "Mailbox disconnected."
+        if not mailsetup.revoke(token):
+            message += " Google could not be told, so remove this app in your Google account."
+        result = cast("dict[str, Any]", server.run_for(slug, lambda: mailsetup.status(base)))
+        return self.send(200, {**result, "message": message})
+
+    def mail_callback(self, provider: str, user: str | None, groups: list[str]) -> None:
+        server = cast("Server", self.server)
+        pairs = urllib.parse.parse_qsl(urllib.parse.urlsplit(self.path).query)
+        query = dict(pairs)
+        flow = server.flows.take(query.get("state", ""))
+        cleared = mailsetup.flow_cookie("", server.auth.public.startswith("https:"))
+        if not user:
+            return self.redirect("/", cleared)
+        if not flow:
+            return self.redirect("/?mail=expired", cleared)
+        try:
+            morsel = SimpleCookie(self.headers.get("Cookie", "")).get(mailsetup.FLOW_COOKIE)
+        except CookieError:
+            morsel = None
+        browser = morsel.value if morsel else ""
+        person = server.people.get(flow.slug)
+        if not person or not allowed(person, user, groups):
+            return self.redirect("/?mail=expired", cleared)
+        if not mailsetup.bound(flow, provider, self.owner(user), browser):
+            return self.redirect("/?mail=expired", cleared)
+        outcome = "connected"
+        try:
+            if len(query) != len(pairs):
+                raise mailsetup.FlowError("failed")
+            refresh = mailsetup.exchange(flow, query)
+            server.run_for(flow.slug, lambda: mailsetup.finish(flow, refresh))
+        except mailsetup.FlowError as error:
+            outcome = error.code
+        except (Unavailable, errors.Oops):
+            outcome = "failed"
+        return self.redirect(f"/{flow.slug}?view=settings&mail={outcome}", cleared)
 
     def oidc(self, auth: Auth, path: str) -> None:
         provider = auth.oidc

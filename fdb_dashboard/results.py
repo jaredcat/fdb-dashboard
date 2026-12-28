@@ -21,9 +21,8 @@ from . import brokers, digest, mailbox, outbox
 State = dict[str, Any]
 
 NO_MAILBOX = (
-    "No mailbox is set up for sending. Connect Gmail with connect-gmail, "
-    "or save SMTP settings with setup --mail smtp --remember in f-ck_data_brokers. "
-    "You can also send each email yourself from the Outbox."
+    "No mailbox is set up for sending. Connect one under Settings, "
+    "or send each email yourself from the Outbox."
 )
 REGIONAL = (
     "Where you live, most brokers are written to only when you give their full name. "

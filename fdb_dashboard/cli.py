@@ -134,6 +134,9 @@ def run(args: argparse.Namespace) -> int:
                 "FDB_DASHBOARD_URL",
                 "FDB_GMAIL_CLIENT_ID",
                 "FDB_GMAIL_CLIENT_SECRET",
+                "FDB_GRAPH_CLIENT_ID",
+                "FDB_GRAPH_TENANT",
+                "FDB_DASHBOARD_ALLOW_PRIVATE_MAIL",
             ):
                 os.environ.pop(variable, None)
             import json
@@ -173,9 +176,13 @@ def run(args: argparse.Namespace) -> int:
     if name == "connect-gmail":
         from fuck_data_brokers import cli as upstream
 
-        return for_each(
-            homes(args), lambda: upstream.main(["setup", "--mail", "gmail", "--remember"])
-        )
+        def connect() -> int:
+            # The client is chosen during setup, so offer the shared secret until then.
+            if not os.environ.get("FDB_GMAIL_CLIENT_SECRET") and core.instance_gmail_secret():
+                os.environ["FDB_GMAIL_CLIENT_SECRET"] = core.instance_gmail_secret()
+            return upstream.main(["setup", "--mail", "gmail", "--remember"])
+
+        return for_each(homes(args), connect)
     raise ValueError("Unknown command.")
 
 

@@ -71,6 +71,7 @@ export function Outbox({
         </p>
         <div className="buttons">
           <button
+            type="button"
             className="primary"
             onClick={() => {
               run(sendCommand);
@@ -80,6 +81,7 @@ export function Outbox({
           </button>
           {manual && (
             <button
+              type="button"
               onClick={() => {
                 run({
                   name: "outbox_sent",
@@ -177,6 +179,7 @@ export function Outbox({
                   </>
                 )}
                 <button
+                  type="button"
                   onClick={() => {
                     run(markSent(item));
                   }}
@@ -184,6 +187,7 @@ export function Outbox({
                   Mark sent
                 </button>
                 <button
+                  type="button"
                   className="quiet"
                   onClick={() => {
                     run(leaveOut(item));

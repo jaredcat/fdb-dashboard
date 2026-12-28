@@ -23,10 +23,12 @@ export function ProfileForm({
   base,
   expired,
   saved,
+  lockRevision = 0,
 }: Readonly<{
   base: string;
   expired: () => Promise<void>;
   saved: (result: ProfileSaved) => Promise<void>;
+  lockRevision?: number;
 }>) {
   type TextField = Exclude<keyof Profile, "reply_only">;
   const [settings, setSettings] = useState<ProfileSettings | null>(null);
@@ -58,11 +60,38 @@ export function ProfileForm({
     };
   }, [base, attempt, expired]);
 
+  useEffect(() => {
+    if (!lockRevision) return;
+    let isCurrent = true;
+    async function refresh() {
+      try {
+        const result = await api<ProfileSettings>(base + "/profile");
+        if (!isCurrent) return;
+        setSettings(
+          (previous) =>
+            previous && { ...previous, email_locked: result.email_locked },
+        );
+        if (result.email_locked)
+          setValues(
+            (previous) =>
+              previous && { ...previous, email: result.profile.email },
+          );
+      } catch {
+        // The lock is checked again when the profile is saved.
+      }
+    }
+    void refresh();
+    return () => {
+      isCurrent = false;
+    };
+  }, [base, lockRevision]);
+
   if (loadError)
     return (
       <div className="alert" role="alert">
         <span>{loadError}</span>
         <button
+          type="button"
           onClick={() => {
             setAttempt((n) => n + 1);
           }}
@@ -170,7 +199,7 @@ export function ProfileForm({
             readOnly: settings.email_locked,
             autoComplete: "email",
             hint: settings.email_locked
-              ? "This address is connected to your mailbox, so it can't be changed here."
+              ? "This address is connected to your mailbox. Disconnect the mailbox below to change it."
               : "Letters are sent from this address and brokers reply to it.",
           })}
         </div>
@@ -183,13 +212,11 @@ export function ProfileForm({
               set("reply_only", event.target.checked);
             }}
           />
-          <span>
-            <strong>This is a new address used only for these requests</strong>
-            <span className="muted">
-              Recommended. A separate mailbox keeps replies out of your main
-              inbox. Brokers are given your other emails to find you by, and
-              asked not to add this one to your records.
-            </span>
+          <strong>This is a new address used only for these requests</strong>
+          <span className="muted">
+            Recommended. A separate mailbox keeps replies out of your main
+            inbox. Brokers are given your other emails to find you by, and asked
+            not to add this one to your records.
           </span>
         </label>
 
@@ -257,12 +284,10 @@ export function ProfileForm({
                 setAccepted(event.target.checked);
               }}
             />
-            <span>
-              <strong>I accept the f-ck_data_brokers policy</strong>
-              <span className="muted">
-                I send these letters in my own name and am responsible for them.{" "}
-                <External href={policy}>Read the policy ↗</External>
-              </span>
+            <strong>I accept the f-ck_data_brokers policy</strong>
+            <span className="muted">
+              I send these letters in my own name and am responsible for them.{" "}
+              <External href={policy}>Read the policy ↗</External>
             </span>
           </label>
         )}
@@ -274,7 +299,7 @@ export function ProfileForm({
         </p>
       )}
       <div className="buttons profile-actions">
-        <button className="primary" disabled={busy || !isChanged}>
+        <button type="submit" className="primary" disabled={busy || !isChanged}>
           {submitLabel}
         </button>
         {!isSetup && isChanged && (
@@ -309,7 +334,7 @@ export function ProfileNotice({
           </p>
         ))}
       </div>
-      <button className="quiet" onClick={close}>
+      <button type="button" className="quiet" onClick={close}>
         Close
       </button>
     </div>

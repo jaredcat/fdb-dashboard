@@ -1,5 +1,5 @@
 import type { FormHelp as Help, RequestItem } from "../lib/types";
-import { CopyButton, External, LinkedText } from "./shared";
+import { CopyButton, External, keyed, LinkedText } from "./shared";
 import { checkFormCommand, type Command } from "./tools";
 
 export function FormHelp({
@@ -33,9 +33,11 @@ export function FormHelp({
               " If it demands a photo of your ID, close it and choose Form demands ID under View details."}
           </p>
           <div className="buttons copy-fields">
-            {help.fields.map((field, index) => (
-              <CopyButton key={index} text={field.value} label={field.label} />
-            ))}
+            {keyed(help.fields, (field) => [field.label, field.value]).map(
+              ({ item: field, key }) => (
+                <CopyButton key={key} text={field.value} label={field.label} />
+              ),
+            )}
           </div>
         </>
       )}
@@ -54,6 +56,7 @@ export function CheckFormButton({
 }>) {
   return (
     <button
+      type="button"
       disabled={demo}
       title={demo ? "The demo doesn't read broker forms." : undefined}
       onClick={() => {

@@ -55,6 +55,9 @@ def access(settings: dict[str, Any], action: str = "read", value: str = "") -> s
     if action == "save":
         data.update(account=key, refresh_token=value)
     elif action == "clear":
+        # Replacing settings saves the new credential before clearing the old one.
+        if data.get("account") not in (None, key):
+            return value
         data.pop("account", None)
         data.pop("refresh_token", None)
     elif action == "read":
@@ -68,6 +71,14 @@ def access(settings: dict[str, Any], action: str = "read", value: str = "") -> s
 
 
 vault.access = access
+
+
+def instance_gmail_secret() -> str:
+    """The shared Gmail client secret, even inside a person's data where it is hidden."""
+    with _lock:
+        if _depth:
+            return _instance_secret or ""
+        return os.environ.get("FDB_GMAIL_CLIENT_SECRET", "")
 
 
 def _load_client_secret(instance_secret: str | None):

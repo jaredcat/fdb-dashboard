@@ -11,6 +11,19 @@ export function safe(url: string) {
   }
 }
 
+export function keyed<T>(
+  items: T[],
+  content: (item: T) => (string | number | boolean | undefined)[],
+) {
+  const seen = new Map<string, number>();
+  return items.map((item) => {
+    const id = JSON.stringify(content(item));
+    const count = seen.get(id) ?? 0;
+    seen.set(id, count + 1);
+    return { item, key: `${String(count)}:${id}` };
+  });
+}
+
 export function External({
   href,
   children,
@@ -35,22 +48,23 @@ export function External({
 }
 
 export function LinkedText({ text }: Readonly<{ text: string }>) {
-  return (
-    <>
-      {text.split(/(https?:\/\/[^\s<>"']+)/g).map((part, index) => {
-        if (index % 2 === 0)
-          return <React.Fragment key={index}>{part}</React.Fragment>;
-        let end = part.length;
-        while (end > 0 && ".,;:!?)]".includes(part.charAt(end - 1))) end--;
-        return (
-          <React.Fragment key={index}>
-            <External href={part.slice(0, end)}>{part.slice(0, end)}</External>
-            {part.slice(end)}
-          </React.Fragment>
-        );
-      })}
-    </>
-  );
+  const nodes: React.ReactNode[] = [];
+  let start = 0;
+  for (const match of text.matchAll(/https?:\/\/[^\s<>"']+/g)) {
+    const part = match[0];
+    let end = part.length;
+    while (end > 0 && ".,;:!?)]".includes(part.charAt(end - 1))) end--;
+    const url = part.slice(0, end);
+    nodes.push(
+      text.slice(start, match.index),
+      <External key={match.index} href={url}>
+        {url}
+      </External>,
+    );
+    start = match.index + end;
+  }
+  nodes.push(text.slice(start));
+  return <>{nodes}</>;
 }
 
 export function CopyButton({

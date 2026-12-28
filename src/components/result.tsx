@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { CopyButton, External, LinkedText } from "./shared";
+import { CopyButton, External, keyed, LinkedText } from "./shared";
 
 interface Item {
   title: string;
@@ -68,8 +68,13 @@ export function ResultView({
         <section className="result-section" key={section.title}>
           <h3>{section.title}</h3>
           <ul className="result-list">
-            {section.items.map((item, index) => (
-              <li key={index}>
+            {keyed(section.items, (item) => [
+              item.title,
+              item.text,
+              item.link,
+              item.label,
+            ]).map(({ item, key }) => (
+              <li key={key}>
                 {item.title && <strong>{item.title}</strong>}
                 {item.text && (
                   <span>
@@ -150,7 +155,7 @@ export function MatchPicker({
         <button type="button" disabled={busy} onClick={back}>
           Back
         </button>
-        <button className="primary" disabled={busy}>
+        <button type="submit" className="primary" disabled={busy}>
           {busy ? "Working…" : "Read reply"}
         </button>
       </div>

@@ -1,26 +1,27 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 
+import { api, ApiError } from "../lib/api";
+import { authErrors } from "../lib/search";
 import type {
   Action,
   Dashboard,
   Email,
   Person,
+  ProfileSaved,
   RequestItem,
   Session,
   Tab,
-  ProfileSaved,
   View,
 } from "../lib/types";
 import { tabs, views } from "../lib/types";
-import { api, ApiError } from "../lib/api";
-import { authErrors } from "../lib/search";
 import { Brokers } from "./brokers";
-import { ProfileForm, ProfileNotice } from "./settings";
 import { CheckFormButton, FormHelp } from "./form-help";
+import { MailboxSettings, MailResultNotice } from "./mailbox";
 import { Modal } from "./modal";
 import { Outbox } from "./outbox";
-import { CopyButton, External, LinkedText, safe } from "./shared";
+import { ProfileForm, ProfileNotice } from "./settings";
+import { CopyButton, External, keyed, LinkedText, safe } from "./shared";
 import { ThemeToggle } from "./theme-toggle";
 import { CommandDialog, requestCommands, Tools, type Command } from "./tools";
 
@@ -70,6 +71,7 @@ export function App({
   view?: View;
 }>) {
   const navigate = useNavigate();
+  const { mail } = useSearch({ strict: false });
   const [session, setSession] = useState<Session | null>(null);
   const [error, setError] = useState("");
   const load = useCallback(async () => {
@@ -93,11 +95,11 @@ export function App({
       void navigate({
         to: "/$person",
         params: { person: onlyPerson },
-        search: {},
+        search: mail ? { view: "settings", mail } : {},
         replace: true,
       });
     }
-  }, [navigate, onlyPerson]);
+  }, [navigate, onlyPerson, mail]);
 
   if (!session)
     return (
@@ -107,6 +109,7 @@ export function App({
             <h1>FDB Dashboard</h1>
             <p className="error">{error}</p>
             <button
+              type="button"
               onClick={() => {
                 void load();
               }}
@@ -187,6 +190,7 @@ export function App({
             <span className="username">{session.user}</span>
             {session.mode !== "proxy" && (
               <button
+                type="button"
                 className="quiet"
                 onClick={() => {
                   void logout();
@@ -219,6 +223,7 @@ export function App({
         />
       ) : (
         <main className="container">
+          <MailResultNotice />
           <h1>{slug ? "Dashboard not available" : "Choose a person"}</h1>
           {slug && (
             <p className="muted">
@@ -326,7 +331,7 @@ function Login({ done }: Readonly<{ done: () => Promise<void> }>) {
         <h1>FDB Dashboard</h1>
         <p className="muted">Sign in to track your data broker requests.</p>
         <label>
-          Username
+          <span>Username</span>
           <input
             autoComplete="username"
             value={username}
@@ -337,7 +342,7 @@ function Login({ done }: Readonly<{ done: () => Promise<void> }>) {
           />
         </label>
         <label>
-          Password
+          <span>Password</span>
           <input
             type="password"
             autoComplete="current-password"
@@ -346,7 +351,6 @@ function Login({ done }: Readonly<{ done: () => Promise<void> }>) {
               setPassword(event.target.value);
             }}
             required
-            autoFocus
           />
         </label>
         {error && (
@@ -354,7 +358,7 @@ function Login({ done }: Readonly<{ done: () => Promise<void> }>) {
             {error}
           </p>
         )}
-        <button className="primary" disabled={busy}>
+        <button type="submit" className="primary" disabled={busy}>
           {busy ? "Signing in…" : "Sign in"}
         </button>
       </form>
@@ -446,6 +450,7 @@ function renderActions(
       <div className="buttons">
         {a.key.startsWith("mail-") && (
           <button
+            type="button"
             onClick={() => {
               void openEmail(a.key);
             }}
@@ -454,6 +459,7 @@ function renderActions(
           </button>
         )}
         <button
+          type="button"
           disabled={!!busy}
           onClick={() => {
             void perform(a, "restore");
@@ -466,7 +472,7 @@ function renderActions(
   return (
     <div className="buttons">
       {(a.kind === "pending" || a.kind === "failed") && (
-        <button className="primary" onClick={reviewOutbox}>
+        <button type="button" className="primary" onClick={reviewOutbox}>
           Review outbox
         </button>
       )}
@@ -480,6 +486,7 @@ function renderActions(
       )}
       {a.key.startsWith("mail-") && (
         <button
+          type="button"
           onClick={() => {
             void openEmail(a.key);
           }}
@@ -489,6 +496,7 @@ function renderActions(
       )}
       {a.can_submit && (
         <button
+          type="button"
           disabled={!!busy}
           onClick={() => {
             setConfirm({ action: a, kind: "submit" });
@@ -499,6 +507,7 @@ function renderActions(
       )}
       {a.key.startsWith("mail-") && (
         <button
+          type="button"
           disabled={!!busy}
           onClick={() => {
             void perform(a, "handled");
@@ -508,6 +517,7 @@ function renderActions(
         </button>
       )}
       <button
+        type="button"
         className="quiet"
         disabled={!!busy}
         onClick={() => {
@@ -620,13 +630,16 @@ function details(r: RequestItem, controls: BoardControls) {
                   ? "An email for this request is waiting in the Outbox."
                   : `${String(r.queued)} emails for this request are waiting in the Outbox.`}
               </p>
-              <button onClick={controls.reviewOutbox}>Review outbox</button>
+              <button type="button" onClick={controls.reviewOutbox}>
+                Review outbox
+              </button>
             </div>
           )}
           <div className="buttons request-actions">
             {requestCommands(r).map((item) => (
               <button
                 key={item.name}
+                type="button"
                 onClick={() => {
                   controls.setCommand(item);
                 }}
@@ -649,6 +662,7 @@ function details(r: RequestItem, controls: BoardControls) {
                 {r.messages.map((m) => (
                   <li key={m.key}>
                     <button
+                      type="button"
                       className="link"
                       onClick={() => {
                         void openEmail(m.key);
@@ -669,8 +683,14 @@ function details(r: RequestItem, controls: BoardControls) {
           <h3>History</h3>
           {r.history.length > 0 ? (
             <ol className="history">
-              {r.history.map((h, index) => (
-                <li key={index}>
+              {keyed(r.history, (h) => [
+                h.time,
+                h.date,
+                h.text,
+                h.exact,
+                h.message,
+              ]).map(({ item: h, key }) => (
+                <li key={key}>
                   <time>
                     {h.exact ? (
                       <LocalDate value={h.time} hasTime />
@@ -681,6 +701,7 @@ function details(r: RequestItem, controls: BoardControls) {
                   <span>
                     {h.message ? (
                       <button
+                        type="button"
                         className="link"
                         onClick={() => {
                           if (h.message) void openEmail(h.message);
@@ -748,6 +769,7 @@ function requestRow(
             )}
           </span>
           <button
+            type="button"
             className="link"
             aria-expanded={isOpen}
             aria-controls={"details-" + r.ref}
@@ -969,6 +991,7 @@ function Board({
     changeTab("all");
   }
 
+  const [lockRevision, setLockRevision] = useState(0);
   const changed = useCallback(async () => {
     await load();
     setRevision((n) => n + 1);
@@ -1150,6 +1173,7 @@ function Board({
         {data?.configured && (
           <div className="refresh">
             <button
+              type="button"
               onClick={() => {
                 void checkMail();
               }}
@@ -1175,6 +1199,7 @@ function Board({
         <div className="alert" role="alert">
           <span>{error}</span>
           <button
+            type="button"
             onClick={() => {
               void load();
             }}
@@ -1187,6 +1212,7 @@ function Board({
         <div className="notice" role="status">
           <span>{notice}</span>
           <button
+            type="button"
             className="quiet"
             onClick={() => {
               setNotice("");
@@ -1196,13 +1222,16 @@ function Board({
           </button>
         </div>
       )}
-      {data?.issues.map((issue, index) => (
-        <div className="alert" key={index} role="alert">
-          {issue}
-        </div>
-      ))}
+      {keyed(data?.issues ?? [], (issue) => [issue]).map(
+        ({ item: issue, key }) => (
+          <div className="alert" key={key} role="alert">
+            {issue}
+          </div>
+        ),
+      )}
 
       {!data && !error && <p role="status">Loading requests…</p>}
+      <MailResultNotice />
       {profileSaved && (
         <ProfileNotice
           result={profileSaved}
@@ -1220,6 +1249,7 @@ function Board({
             {views.map((v) => (
               <button
                 key={v.id}
+                type="button"
                 className={view === v.id ? "selected" : ""}
                 aria-current={view === v.id ? "page" : undefined}
                 onClick={() => {
@@ -1231,7 +1261,24 @@ function Board({
             ))}
           </nav>
           {view === "settings" && (
-            <ProfileForm base={base} expired={expired} saved={saveProfile} />
+            <>
+              <ProfileForm
+                base={base}
+                expired={expired}
+                saved={saveProfile}
+                lockRevision={lockRevision}
+              />
+              <MailboxSettings
+                base={base}
+                email={data.mailbox ?? ""}
+                demo={demo}
+                expired={expired}
+                changed={async () => {
+                  setLockRevision((n) => n + 1);
+                  await changed();
+                }}
+              />
+            </>
           )}
           {view === "brokers" && (
             <Brokers
@@ -1250,6 +1297,7 @@ function Board({
                 {tabs.map((t) => (
                   <button
                     key={t.id}
+                    type="button"
                     className={tab === t.id ? "selected" : ""}
                     aria-current={tab === t.id ? "page" : undefined}
                     onClick={() => {
@@ -1297,6 +1345,7 @@ function Board({
                 )}
                 {(search || status) && (
                   <button
+                    type="button"
                     className="quiet"
                     onClick={() => {
                       setSearch("");
@@ -1337,6 +1386,7 @@ function Board({
           </p>
           <div className="buttons dialog-actions">
             <button
+              type="button"
               disabled={!!busy}
               onClick={() => {
                 setConfirm(null);
@@ -1345,6 +1395,7 @@ function Board({
               Cancel
             </button>
             <button
+              type="button"
               className="primary"
               disabled={!!busy}
               onClick={() => {

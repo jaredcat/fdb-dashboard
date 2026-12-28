@@ -187,6 +187,27 @@ export interface ProfileSettings {
   email_locked: boolean;
   places: Place[];
 }
+export type MailProvider = "gmail" | "graph";
+export interface SmtpSettings {
+  smtp_server: string;
+  smtp_security: string;
+  imap_server: string;
+  imap_security: string;
+  username: string;
+}
+export interface MailStatus {
+  transport: "" | MailProvider | "smtp";
+  label: string;
+  email: string;
+  connected: boolean;
+  saved: boolean;
+  managed: boolean;
+  problem: string;
+  providers: MailProvider[];
+  needs_url: boolean;
+  smtp: SmtpSettings;
+  message?: string;
+}
 export interface ProfileSaved extends ProfileSettings {
   message: string;
   rewritten: number;

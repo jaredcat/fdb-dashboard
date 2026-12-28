@@ -1076,25 +1076,21 @@ dialog::backdrop {
   border-top: 1px solid var(--border);
 }
 .policy {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 2px 12px;
   padding: 12px 2px;
   cursor: pointer;
 }
 .policy input {
-  flex-shrink: 0;
+  grid-row: span 2;
   width: 18px;
   height: 18px;
   min-height: 0;
   margin: 3px 0 0;
   accent-color: var(--accent);
   box-shadow: none;
-}
-.policy > span {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
 }
 .policy .muted {
   font-size: 14px;
@@ -1184,6 +1180,36 @@ dialog::backdrop {
 }
 .profile-notice p {
   margin: 6px 0 0;
+}
+.mailbox {
+  margin-top: 20px;
+}
+.alert.mailbox {
+  max-width: 760px;
+}
+.mailbox-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.mailbox-head h2 {
+  margin: 0;
+}
+.smtp {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.smtp summary {
+  cursor: pointer;
+  font-weight: 550;
+}
+.smtp-form > p {
+  margin: 10px 0 16px;
+}
+.profile > .mailbox-error {
+  margin: 14px 0 0;
 }
 @media (max-width: 640px) {
   .profile {

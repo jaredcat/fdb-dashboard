@@ -12,7 +12,7 @@ The **Brokers** view searches the broker list, up to 100 results at a time. From
 
 Form tasks show upstream's guidance and copy buttons for the details you can paste. **What will it ask?** reads the broker's form, or another page you give, and lists its fields without filling anything in. If the check can't identify the recorded form, the copy buttons stay hidden until a later check succeeds.
 
-A person without a profile sees a setup form. Saving it creates their data and loads the broker list. The **Settings** view edits those details later and rewrites unsent requests to match. The email address stays fixed while a mailbox is connected.
+A person without a profile sees a setup form. Saving it creates their data and loads the broker list. The **Settings** view edits those details later and rewrites unsent requests to match. The email address stays fixed while a mailbox is connected. Settings also connects and disconnects the person's mailbox.
 
 ## Try the demo
 
@@ -172,6 +172,9 @@ The proxy must remove incoming identity headers and set the header itself after 
 | `FDB_DASHBOARD_STATIC`               | `dist`                 | Directory holding the built web app                                        |
 | `FDB_GMAIL_CLIENT_ID`                | unset                  | Google OAuth client ID shared by everyone on this instance                 |
 | `FDB_GMAIL_CLIENT_SECRET`            | unset                  | Client secret for that shared Gmail client                                 |
+| `FDB_GRAPH_CLIENT_ID`                | unset                  | Microsoft app registration ID shared by everyone on this instance          |
+| `FDB_GRAPH_TENANT`                   | `common`               | Microsoft tenant for that app registration                                 |
+| `FDB_DASHBOARD_ALLOW_PRIVATE_MAIL`   | `false`                | Allow SMTP and IMAP servers on private or local addresses                  |
 | `FDB_SCHEDULED_SEND`                 | `false`                | Set when another job sends queued mail; changes digest wording             |
 | `FDB_CLI`                            | built in               | Command name shown in digest instructions                                  |
 | `PROMPT_TOKEN`                       | unset                  | Secret that signs digest confirmation links                                |
@@ -185,6 +188,22 @@ The dashboard uses the upstream tool's credential storage. It also supports a `g
 When several people use the same Google OAuth client, set `FDB_GMAIL_CLIENT_ID` and `FDB_GMAIL_CLIENT_SECRET`. The secret is given only to people whose Gmail settings use that client ID. A secret saved in a person's `gmail-credentials.json` takes precedence.
 
 Mailboxes set up with `setup --mail smtp --remember` in f-ck_data_brokers are checked over IMAP, and their digests are sent over SMTP.
+
+### Connecting mailboxes in the browser
+
+Each person can connect their mailbox from **Settings** with Gmail, Microsoft, or an app password over SMTP and IMAP. Connections are saved in the same format f-ck_data_brokers uses. Set `FDB_DASHBOARD_URL` to the dashboard's HTTPS address before using Gmail or Microsoft sign-in.
+
+**Gmail.** In Google Cloud, enable the Gmail API and create an OAuth client of type **Web application** with this redirect URI:
+
+```text
+https://dashboard.example.com/api/oauth/gmail/callback
+```
+
+Add the `gmail.send` and `gmail.readonly` scopes, then set `FDB_GMAIL_CLIENT_ID` and `FDB_GMAIL_CLIENT_SECRET`. Publish the app to production, because Google expires sign-ins after 7 days while an app is in testing. Each person sees Google's unverified-app warning once when connecting.
+
+**Microsoft.** Create an app registration with the delegated `User.Read`, `Mail.Send`, `Mail.Read`, and `offline_access` permissions. Add `https://dashboard.example.com/api/oauth/graph/callback` under **Mobile and desktop applications**, turn on **Allow public client flows**, and set `FDB_GRAPH_CLIENT_ID`. No client secret is used.
+
+**App password.** The dashboard tests both servers before saving. Private and local servers are refused unless `FDB_DASHBOARD_ALLOW_PRIVATE_MAIL=true`. If `FDB_SMTP_*`, `FDB_IMAP_*`, or `FDB_MAIL_CA_FILE` is set, the mailbox is managed by those settings instead.
 
 ## Commands
 

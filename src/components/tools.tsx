@@ -277,6 +277,7 @@ export function Tools({
         {commands(teachKinds).map((c) => (
           <button
             key={c.name}
+            type="button"
             onClick={() => {
               run(c);
             }}
@@ -495,6 +496,7 @@ export function CommandDialog({
           {error}
         </p>
         <button
+          type="button"
           onClick={() => {
             void submit(false);
           }}
@@ -542,7 +544,7 @@ export function CommandDialog({
             <button type="button" disabled={busy} onClick={close}>
               Cancel
             </button>
-            <button className="primary" disabled={busy}>
+            <button type="submit" className="primary" disabled={busy}>
               {confirmText}
             </button>
           </div>
