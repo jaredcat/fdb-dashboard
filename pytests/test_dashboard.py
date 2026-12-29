@@ -137,6 +137,17 @@ class Api(Base):
             {"dashboard": version("fdb-dashboard"), "fdb": version("fuck-data-brokers")},
         )
 
+    def test_release_tag_version(self) -> None:
+        for tag, shown in (
+            ("v1.2.0-rc.2", "1.2.0-rc.2"),
+            ("v1.2.0", "1.2.0"),
+            ("", version("fdb-dashboard")),
+        ):
+            os.environ["FDB_DASHBOARD_VERSION"] = tag
+            fresh = server.Server(("127.0.0.1", 0), self.people)
+            self.addCleanup(fresh.server_close)
+            self.assertEqual(fresh.versions["dashboard"], shown)
+
     def test_rate_limit(self) -> None:
         for _ in range(10):
             self.request("/api/login", {"username": "admin", "password": "wrong"})

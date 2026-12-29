@@ -19,6 +19,9 @@ RUN pip install --no-cache-dir . \
     && rm -rf /app/fdb_dashboard /app/build \
     && mkdir -p /data && chown 1000:1000 /data
 COPY --from=build /build/dist ./static
+# The release tag, such as v1.2.0-rc.2. Empty shows the package version.
+ARG FDB_DASHBOARD_VERSION=
+ENV FDB_DASHBOARD_VERSION=$FDB_DASHBOARD_VERSION
 USER 1000:1000
 EXPOSE 8081
 ENTRYPOINT ["fdb-dashboard"]

@@ -112,6 +112,8 @@ jobs:
           platforms: linux/${{ matrix.arch }}
           load: true
           tags: fdb-dashboard:test
+          build-args: |
+            FDB_DASHBOARD_VERSION=${{ github.ref_type == 'tag' && github.ref_name || '' }}
           labels: ${{ steps.metadata.outputs.labels }}
       - name: Verify and publish architecture image
         env:

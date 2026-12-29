@@ -299,7 +299,9 @@ class Server(ThreadingHTTPServer):
         self.auth = Auth(self.people)
         self.static = static_root()
         self.versions = {
-            "dashboard": installed("fdb-dashboard"),
+            # Release images carry their git tag, which includes any -rc suffix.
+            "dashboard": os.environ.get("FDB_DASHBOARD_VERSION", "").removeprefix("v")
+            or installed("fdb-dashboard"),
             "fdb": installed("fuck-data-brokers"),
         }
         self.slots = threading.BoundedSemaphore(4)
