@@ -1154,7 +1154,8 @@ dialog::backdrop {
 .profile > p {
   margin: 6px 0 20px;
 }
-.profile fieldset {
+.profile fieldset,
+dialog fieldset {
   min-width: 0;
   margin: 0;
   padding: 0;
@@ -1248,6 +1249,19 @@ dialog::backdrop {
   flex: 1 1 300px;
   margin: 0;
 }
+.schedule-status {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 16px;
+  margin: 8px 0 16px;
+}
+.schedule-status dt {
+  color: var(--muted);
+  font-size: 13px;
+}
+.schedule-status dd {
+  margin: 2px 0 0;
+}
 .admin-section {
   margin-bottom: 20px;
 }
@@ -1260,6 +1274,7 @@ dialog::backdrop {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  flex-wrap: wrap;
 }
 .admin-person p {
   margin: 0;
@@ -1292,7 +1307,8 @@ dialog::backdrop {
     padding: 18px 15px;
   }
   .profile-grid,
-  .profile-grid.three {
+  .profile-grid.three,
+  .schedule-status {
     grid-template-columns: 1fr;
   }
   .profile input:not([type="checkbox"]),

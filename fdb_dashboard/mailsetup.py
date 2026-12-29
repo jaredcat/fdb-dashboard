@@ -395,7 +395,7 @@ def finish(flow: Flow, refresh: str) -> None:
 
 def _check_host(options: dict[str, Any], protocol: str) -> list[str]:
     host, port = options["host"], options["port"]
-    if os.environ.get("FDB_DASHBOARD_ALLOW_PRIVATE_MAIL", "").lower() == "true":
+    if config.allow_private_mail():
         return [host]
     try:
         return formcheck.public_addresses(host, port)

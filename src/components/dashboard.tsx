@@ -23,6 +23,7 @@ import { Bootstrap } from "./join";
 import { MailboxSettings, MailResultNotice } from "./mailbox";
 import { Modal } from "./modal";
 import { Outbox } from "./outbox";
+import { ScheduleSettings } from "./schedule";
 import { ProfileForm, ProfileNotice } from "./settings";
 import { CopyButton, External, keyed, LinkedText, safe } from "./shared";
 import { ThemeToggle } from "./theme-toggle";
@@ -1341,6 +1342,7 @@ function Board({
                   await changed();
                 }}
               />
+              <ScheduleSettings base={base} expired={expired} />
             </>
           )}
           {view === "brokers" && (

@@ -170,8 +170,62 @@ def slug_for_current_home() -> str | None:
     return None
 
 
+def saved_settings() -> dict[str, Any]:
+    """Instance settings an administrator saved, if a config directory is in use."""
+    stored = read(INSTANCE).get("settings", {})
+    return cast(dict[str, Any], stored) if isinstance(stored, dict) else {}
+
+
+def env_text(name: str) -> str:
+    return os.environ.get(name, "").strip()
+
+
+def setting(env_name: str, key: str, default: str = "") -> str:
+    """Environment wins; a blank value counts as unset so Admin can fill it in."""
+    return env_text(env_name) or str(saved_settings().get(key, default) or default).strip()
+
+
+def public_url() -> str:
+    return setting("FDB_DASHBOARD_URL", "url").rstrip("/")
+
+
+def prompt_token() -> str:
+    return setting("PROMPT_TOKEN", "prompt_token")
+
+
+def prompt_url() -> str:
+    return setting("PROMPT_PUBLIC_URL", "prompt_public_url").rstrip("/")
+
+
+def ntfy_url() -> str:
+    return setting("NTFY_URL", "ntfy_url").rstrip("/")
+
+
+def ntfy_topic() -> str:
+    return setting("NTFY_TOPIC", "ntfy_topic")
+
+
+def ntfy_token() -> str:
+    return setting("NTFY_TOKEN", "ntfy_token")
+
+
+def refresh_seconds() -> int:
+    raw = env_text("FDB_DASHBOARD_REFRESH_SECONDS")
+    if raw:
+        return int(raw)
+    saved = saved_settings().get("refresh_seconds", 1800)
+    return saved if isinstance(saved, int) else 1800
+
+
+def allow_private_mail() -> bool:
+    raw = env_text("FDB_DASHBOARD_ALLOW_PRIVATE_MAIL")
+    if raw:
+        return raw.lower() == "true"
+    return saved_settings().get("allow_private_mail") is True
+
+
 def dashboard_url() -> str:
-    base = os.environ.get("FDB_DASHBOARD_URL", "").rstrip("/")
+    base = public_url()
     if not base:
         return ""
     slug = slug_for_current_home()

@@ -10,12 +10,13 @@ import os
 import re
 import secrets
 import time
+import urllib.parse
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-from . import config, mailsetup
+from . import config, mailsetup, schedule
 from .core import Unavailable
 
 if TYPE_CHECKING:
@@ -135,6 +136,7 @@ def people(server: "Server") -> dict[str, Any]:
                     "groups": [] if by_password else person["groups"],
                     "invitable": by_password and not _has_login(server, person),
                     "invited_until": invites.get(slug) if by_password else None,
+                    "schedule": schedule.peek(person["home"]),
                 }
                 for slug, person in server.people.items()
             ],
@@ -194,6 +196,35 @@ def create(server: "Server", body: dict[str, Any], user: str) -> dict[str, Any]:
     return people(server)
 
 
+def update(server: "Server", body: dict[str, Any]) -> dict[str, Any]:
+    """Change who may open an existing dashboard. Name and address stay put."""
+    _only(body, "slug", "users", "groups")
+    slug = _text(body, "slug")
+    users, groups = _names(body, "users"), _names(body, "groups")
+    if server.auth.mode == "password":
+        if groups:
+            raise Unavailable("Groups are used with single sign-on or a proxy.", 400)
+        for name in users:
+            if not USERNAME.fullmatch(name):
+                raise Unavailable(
+                    "Use up to 64 letters, numbers and . _ @ + - for the username, "
+                    "starting with a letter or number.",
+                    400,
+                )
+    elif not users and not groups:
+        raise Unavailable("Enter at least one username or group.", 400)
+    with _changing(server):
+        saved = config.read(config.PEOPLE)
+        entry = saved.get(slug)
+        if slug not in server.people or not isinstance(entry, dict):
+            raise Unavailable("That person does not exist.", 404)
+        next_entry: dict[str, Any] = {**entry, "users": users}
+        if server.auth.mode != "password":
+            next_entry["groups"] = groups
+        _save_people(server, {**saved, slug: next_entry})
+    return people(server)
+
+
 def _save_people(server: "Server", saved: dict[str, Any]) -> None:
     fresh = config.parse(saved)
     server.auth.check(fresh)
@@ -213,7 +244,7 @@ def _check_invitable(server: "Server", slug: str) -> None:
         if "*" in other["users"]:
             raise Unavailable(
                 f"{other['name']}'s dashboard is open to everyone who signs in. "
-                "List its users in people.json and restart before inviting anyone.",
+                "List its users on the Admin page before inviting anyone.",
                 409,
             )
 
@@ -328,3 +359,129 @@ def _graph_client(client_id: str, tenant: str) -> dict[str, str]:
     if tenant and not mailsetup.TENANT.fullmatch(tenant):
         raise Unavailable("Enter a tenant ID or domain, or leave it empty.", 400)
     return {"client_id": client_id, "tenant": tenant or "common"}
+
+
+def _flag(env_name: str) -> bool:
+    return bool(config.env_text(env_name))
+
+
+def _shown(env_name: str, key: str, default: str = "") -> dict[str, Any]:
+    return {"value": config.setting(env_name, key, default), "managed": _flag(env_name)}
+
+
+def settings() -> dict[str, Any]:
+    """Instance settings. Secrets never leave the server."""
+    refresh_managed = _flag("FDB_DASHBOARD_REFRESH_SECONDS")
+    private_managed = _flag("FDB_DASHBOARD_ALLOW_PRIVATE_MAIL")
+    return {
+        "url": _shown("FDB_DASHBOARD_URL", "url"),
+        "refresh_seconds": {
+            "value": config.refresh_seconds(),
+            "managed": refresh_managed,
+        },
+        "allow_private_mail": {
+            "value": config.allow_private_mail(),
+            "managed": private_managed,
+        },
+        "prompt_public_url": _shown("PROMPT_PUBLIC_URL", "prompt_public_url"),
+        "prompt_ready": bool(config.prompt_token() and config.prompt_url()),
+        "ntfy_url": _shown("NTFY_URL", "ntfy_url"),
+        "ntfy_topic": _shown("NTFY_TOPIC", "ntfy_topic"),
+        "ntfy_token_set": bool(config.ntfy_token()),
+        "ntfy_managed": _flag("NTFY_URL") or _flag("NTFY_TOPIC") or _flag("NTFY_TOKEN"),
+    }
+
+
+def _url(value: str, *, local_http: bool) -> str:
+    if not value:
+        return ""
+    parsed = urllib.parse.urlsplit(value)
+    host = parsed.hostname or ""
+    local = host in ("localhost", "127.0.0.1", "::1")
+    if parsed.scheme == "https" or (local_http and parsed.scheme == "http" and local):
+        if parsed.path not in ("", "/") or parsed.query or parsed.fragment or parsed.username:
+            raise Unavailable(
+                "Enter a site address with no path, such as https://dashboard.example.com.", 400
+            )
+        return f"{parsed.scheme}://{parsed.netloc}"
+    raise Unavailable("Use an HTTPS address, or HTTP on this computer.", 400)
+
+
+def save_settings(server: "Server", body: dict[str, Any]) -> dict[str, Any]:
+    _only(
+        body,
+        "url",
+        "refresh_seconds",
+        "allow_private_mail",
+        "prompt_public_url",
+        "ntfy_url",
+        "ntfy_topic",
+        "ntfy_token",
+    )
+    url = _url(_text(body, "url", 300), local_http=True)
+    prompt = _url(_text(body, "prompt_public_url", 300), local_http=False)
+    ntfy_url = _text(body, "ntfy_url", 300).rstrip("/")
+    if ntfy_url:
+        parsed = urllib.parse.urlsplit(ntfy_url)
+        if parsed.scheme not in ("https", "http") or not parsed.netloc:
+            raise Unavailable("Enter the ntfy server address.", 400)
+    topic = _text(body, "ntfy_topic", 200)
+    token = _text(body, "ntfy_token", 500)
+    refresh = body.get("refresh_seconds")
+    private = body.get("allow_private_mail")
+    if type(refresh) is not int or refresh < 0 or refresh > 86400:
+        raise Unavailable("Mailbox checks must be between 0 and 86400 seconds.", 400)
+    if not isinstance(private, bool):
+        raise Unavailable.invalid()
+    managed = {
+        "url": ("FDB_DASHBOARD_URL", url),
+        "refresh_seconds": ("FDB_DASHBOARD_REFRESH_SECONDS", refresh),
+        "allow_private_mail": ("FDB_DASHBOARD_ALLOW_PRIVATE_MAIL", private),
+        "prompt_public_url": ("PROMPT_PUBLIC_URL", prompt),
+        "ntfy_url": ("NTFY_URL", ntfy_url),
+        "ntfy_topic": ("NTFY_TOPIC", topic),
+        "ntfy_token": ("NTFY_TOKEN", token),
+    }
+    with _changing(server):
+        instance = config.read(config.INSTANCE)
+        stored: dict[str, Any] = dict(instance.get("settings", {}))
+        for key, (env_name, value) in managed.items():
+            if config.env_text(env_name):
+                if key == "ntfy_token" and not value:
+                    continue
+                current = settings()[key]["value"] if key != "ntfy_token" else None
+                if key == "refresh_seconds":
+                    current = config.refresh_seconds()
+                elif key == "allow_private_mail":
+                    current = config.allow_private_mail()
+                if key != "ntfy_token" and value != current:
+                    raise Unavailable("This setting is set by the server's environment.", 409)
+                continue
+            if key == "ntfy_token":
+                if value:
+                    stored[key] = value
+                continue
+            stored[key] = value
+        if prompt and not config.env_text("PROMPT_TOKEN") and not stored.get("prompt_token"):
+            stored["prompt_token"] = secrets.token_urlsafe(32)
+        if not prompt and not config.env_text("PROMPT_PUBLIC_URL"):
+            stored.pop("prompt_token", None)
+        config.write(config.INSTANCE, {**instance, "settings": stored})
+    return settings()
+
+
+def person_schedule(server: "Server", slug: str) -> dict[str, Any]:
+    if slug not in server.people:
+        raise Unavailable("That person does not exist.", 404)
+    return cast(dict[str, Any], server.run_for(slug, schedule.view, missing=schedule.blank))
+
+
+def save_person_schedule(server: "Server", body: dict[str, Any]) -> dict[str, Any]:
+    slug = _text(body, "slug")
+    rest = {key: value for key, value in body.items() if key != "slug"}
+    if slug not in server.people:
+        raise Unavailable("That person does not exist.", 404)
+    return cast(
+        dict[str, Any],
+        server.run_for(slug, lambda: schedule.save_settings(rest, auto_send=False)),
+    )

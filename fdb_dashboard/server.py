@@ -34,6 +34,7 @@ from . import (
     model,
     oidc,
     onboarding,
+    schedule,
     writes,
 )
 from .core import Unavailable
@@ -67,7 +68,6 @@ def verify_password(password: str, stored: str) -> bool:
 
 class Auth:
     mode: str
-    public: str
     users: dict[str, str]
     admins: set[str]
     setup_code: str
@@ -84,7 +84,6 @@ class Auth:
 
     def __init__(self, people: dict[str, Any]) -> None:
         self.mode = os.environ.get("FDB_DASHBOARD_AUTH") or "password"
-        self.public = os.environ.get("FDB_DASHBOARD_URL", "").rstrip("/")
         self.key = secrets.token_bytes(32)
         self.revoked = {}
         self.attempts = {}
@@ -118,6 +117,10 @@ class Auth:
             raise ValueError("FDB_DASHBOARD_AUTH must be password, proxy or oidc.")
         self.check(people)
         self.adopt(people)
+
+    @property
+    def public(self) -> str:
+        return config.public_url()
 
     def check(self, people: dict[str, Any]) -> None:
         """Outside password mode, everyone's access must be spelled out."""
@@ -458,7 +461,7 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/api/admin/") and config.managed():
             return self.admin(path.removeprefix("/api/admin/"), user)
         match = re.fullmatch(
-            r"/api/people/([^/]+)(?:/(refresh|action|command|brokers|profile|mail|mail/oauth/start|mail/smtp|mail/disconnect|email/[^/]+))?",
+            r"/api/people/([^/]+)(?:/(refresh|action|command|brokers|profile|schedule|mail|mail/oauth/start|mail/smtp|mail/disconnect|email/[^/]+))?",
             path,
         )
         if not match:
@@ -533,6 +536,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.mail(slug, operation, user)
         if self.command in ("GET", "HEAD"):
             return self.read_person(server, slug, operation)
+        if self.command == "POST" and operation == "schedule":
+            return self.send(
+                200,
+                server.run_for(slug, lambda: schedule.save_settings(self.body(), auto_send=True)),
+            )
         if self.command == "POST" and operation == "profile":
             values = onboarding.check(self.body())
             if not values["accept_policy"] and not Path(server.people[slug]["home"]).is_dir():
@@ -561,6 +569,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, server.run_for(slug, lambda: brokers.get(query.get("q", ""))))
         if operation == "profile":
             return self.send(200, server.run_for(slug, onboarding.get, missing=onboarding.empty))
+        if operation == "schedule":
+            return self.send(200, server.run_for(slug, schedule.view, missing=schedule.blank))
         if operation.startswith("email/"):
             key = urllib.parse.unquote(operation[6:])
             return self.send(
@@ -579,13 +589,24 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, admin.people(server))
             if operation == "oauth-client":
                 return self.send(200, admin.oauth_clients(base))
+            if operation == "settings":
+                return self.send(200, admin.settings())
+            if operation == "schedule":
+                query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(self.path).query))
+                return self.send(200, admin.person_schedule(server, query.get("slug", "")))
         elif self.command == "POST":
             if operation == "people":
                 return self.send(200, admin.create(server, self.body(), user))
+            if operation == "access":
+                return self.send(200, admin.update(server, self.body()))
             if operation == "invite":
                 return self.send(200, admin.invite(server, self.body()))
             if operation == "oauth-client":
                 return self.send(200, admin.save_oauth_client(server, self.body(), base))
+            if operation == "settings":
+                return self.send(200, admin.save_settings(server, self.body()))
+            if operation == "schedule":
+                return self.send(200, admin.save_person_schedule(server, self.body()))
         raise Unavailable.not_found()
 
     def mail_base(self) -> str:
@@ -713,8 +734,17 @@ class Handler(BaseHTTPRequestHandler):
         self.send(200, file.read_bytes(), kind)
 
 
-def refresh_periodically(server: Server, seconds: int, stop: threading.Event) -> None:
-    while not stop.wait(seconds):
+def refresh_periodically(server: Server, stop: threading.Event) -> None:
+    waited = 0
+    while not stop.wait(1):
+        seconds = config.refresh_seconds()
+        if seconds <= 0:
+            waited = 0
+            continue
+        waited += 1
+        if waited < seconds:
+            continue
+        waited = 0
         for slug, person in server.people.items():
             if not (Path(person["home"]) / "state.json").exists():
                 continue
@@ -725,16 +755,28 @@ def refresh_periodically(server: Server, seconds: int, stop: threading.Event) ->
                 print(f"Periodic mailbox check failed for {slug} ({status}).", flush=True)
 
 
+def run_schedules(server: Server, stop: threading.Event) -> None:
+    while not stop.wait(60):
+        if demo.active():
+            continue
+        for slug, person in server.people.items():
+            if not (Path(person["home"]) / "state.json").exists():
+                continue
+            try:
+                server.run_for(slug, schedule.tick)
+            except Exception as error:  # noqa: BLE001 - keep running the others
+                status = getattr(error, "status", type(error).__name__)
+                print(f"Scheduled run failed for {slug} ({status}).", flush=True)
+
+
 def serve(host: str | None = None, port: int | str | None = None) -> int:
     host = host or os.environ.get("FDB_DASHBOARD_HOST", "127.0.0.1")
     port = int(port or os.environ.get("FDB_DASHBOARD_PORT", "8081"))
     server = Server((host, port))
     stop = threading.Event()
-    seconds = int(os.environ.get("FDB_DASHBOARD_REFRESH_SECONDS", "1800"))
-    if seconds > 0:
-        threading.Thread(
-            target=refresh_periodically, args=(server, seconds, stop), daemon=True
-        ).start()
+    threading.Thread(target=refresh_periodically, args=(server, stop), daemon=True).start()
+    if not demo.active():
+        threading.Thread(target=run_schedules, args=(server, stop), daemon=True).start()
 
     def shutdown(*_: object) -> None:
         threading.Thread(target=server.shutdown, daemon=True).start()

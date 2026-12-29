@@ -215,12 +215,49 @@ export interface ProfileSaved extends ProfileSettings {
   rewritten: number;
   notes: string[];
 }
+export interface ScheduleSummary {
+  fdb_enabled: boolean;
+  auto_send: boolean;
+  next_fdb: number | null;
+  next_digest: number | null;
+  last_fdb_run: number | null;
+  last_digest: number | null;
+  last_error: string;
+  timezone: string;
+}
+export interface PersonSchedule extends ScheduleSummary {
+  weekday: number;
+  time: string;
+  limit: number;
+  digest_enabled: boolean;
+  digest_delay_hours: number;
+  digest_weekday: number;
+  digest_time: string;
+  weekdays: string[];
+  scheduled: boolean;
+}
 export interface AdminPerson extends Person {
   configured: boolean;
   users: string[];
   groups: string[];
   invitable: boolean;
   invited_until: number | null;
+  schedule: ScheduleSummary;
+}
+export interface ManagedValue<T> {
+  value: T;
+  managed: boolean;
+}
+export interface InstanceSettings {
+  url: ManagedValue<string>;
+  refresh_seconds: ManagedValue<number>;
+  allow_private_mail: ManagedValue<boolean>;
+  prompt_public_url: ManagedValue<string>;
+  prompt_ready: boolean;
+  ntfy_url: ManagedValue<string>;
+  ntfy_topic: ManagedValue<string>;
+  ntfy_token_set: boolean;
+  ntfy_managed: boolean;
 }
 export interface AdminPeople {
   mode: string;

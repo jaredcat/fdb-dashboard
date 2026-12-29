@@ -323,7 +323,14 @@ class _Digest:
         self.actions: list[tuple[str, str, list[str]]] = []
         self.seen: set[str] = set()
         self.now = time.time()
-        self.automatic = os.environ.get("FDB_SCHEDULED_SEND", "false").lower() == "true"
+        scheduled = os.environ.get("FDB_SCHEDULED_SEND", "false").lower() == "true"
+        try:
+            from . import schedule
+
+            scheduled = scheduled or bool(schedule.load().get("auto_send"))
+        except (OSError, ValueError, json.JSONDecodeError):
+            pass
+        self.automatic = scheduled
         self.pending: list[dict[str, Any]] = []
 
     def submit_link(self, key: str, ref: str, command: str | None = None) -> str:
@@ -980,9 +987,9 @@ def dismiss(keys: list[str]) -> int:
 
 
 def fallback() -> None:
-    token = os.environ.get("NTFY_TOKEN")
-    topic = os.environ.get("NTFY_TOPIC")
-    base = os.environ.get("NTFY_URL")
+    token = config.ntfy_token()
+    topic = config.ntfy_topic()
+    base = config.ntfy_url()
     if not token or not topic or not base:
         return
     request = urllib.request.Request(  # noqa: S310 - operator-set NTFY_URL

@@ -27,7 +27,7 @@ Form tasks show upstream's guidance and copy buttons for the details you can pas
 
 A person without a profile sees a two-step setup: their details, then their mailbox. Saving the details creates their data and loads the broker list. The mailbox step stays open until it is finished or skipped, including after a Gmail or Microsoft sign-in. The **Settings** view edits both later and rewrites unsent requests to match. The email address stays fixed while a mailbox is connected.
 
-An administrator can add people, invite them with a link, and set up Gmail and Microsoft sign-in on the **Admin** page. See [Set up in the browser](#set-up-in-the-browser).
+An administrator can add people, invite them with a link, set each person's weekly run, and save instance settings on the **Admin** page. See [Set up in the browser](#set-up-in-the-browser).
 
 ## Try the demo
 
@@ -75,8 +75,13 @@ Setting `FDB_DASHBOARD_CONFIG_DIR` to a writable directory turns on the **Admin*
 1. **Add a person.** Choose a name and page address. Tick **This is my own dashboard** for yourself.
 2. **Send the invite link.** Anyone else gets a link where they choose a username and password. It works once and expires after 7 days. Creating another link for the same person cancels the earlier one. With single sign-on or a proxy, enter usernames or groups instead.
 3. **Set up mailbox sign-in** if people will use Gmail or Microsoft. The page shows the redirect address and the steps. App passwords need no setup.
+4. **Save instance settings** such as the public address, mailbox check interval, and digest notifications, unless those values are already set in the environment.
 
-Administrators see each person's name, access, and whether setup is finished. They cannot open another person's dashboard or invite someone to a dashboard that already has a user. Whoever runs the server can still read its files.
+Use **Edit** on a person to change who can open their dashboard. With passwords, list local usernames. With single sign-on or a proxy, list usernames, groups, or both. Use **Schedule** to set that person's weekly FDB run. The run stays off until someone turns it on. It prepares letters and does not send them unless that person turns on automatic sending in **Settings**.
+
+Each person can also set their own weekly run under **Settings**. The digest goes out 48 hours after the FDB run by default, so the first broker replies can arrive first.
+
+Administrators see each person's name, access, whether setup is finished, and when FDB last ran. They cannot open another person's dashboard unless that person lists them, and they cannot invite someone to a dashboard that already has a user. Whoever runs the server can still read its files.
 
 These accounts are administrators:
 
@@ -86,14 +91,14 @@ These accounts are administrators:
 
 The directory holds four private files. Back it up along with the data.
 
-| File            | Contents                                                         |
-| --------------- | ---------------------------------------------------------------- |
-| `people.json`   | People, their data directories, and who may open them            |
-| `users.json`    | Usernames and password hashes                                    |
-| `invites.json`  | Hashes of unused invite links                                    |
-| `instance.json` | Administrators and mailbox sign-in clients, including the secret |
+| File            | Contents                                                             |
+| --------------- | -------------------------------------------------------------------- |
+| `people.json`   | People, their data directories, and who may open them                |
+| `users.json`    | Usernames and password hashes                                        |
+| `invites.json`  | Hashes of unused invite links                                        |
+| `instance.json` | Administrators, mailbox sign-in clients, and saved instance settings |
 
-To change someone's access or reset a password, edit `people.json` or `users.json` and restart. `fdb-dashboard hash-password` makes a new hash. A `people.json` entry looks like this:
+To change someone's access, use **Edit** on the Admin page. You can also edit `people.json` and restart. To reset a password, edit `users.json` and restart. `fdb-dashboard hash-password` makes a new hash. A `people.json` entry looks like this:
 
 ```json
 {
@@ -201,47 +206,47 @@ The proxy must remove incoming identity headers and set the header itself after 
 
 ## Configuration
 
-| Variable                             | Default                | Purpose                                                                      |
-| ------------------------------------ | ---------------------- | ---------------------------------------------------------------------------- |
-| `FDB_DASHBOARD_CONFIG_DIR`           | unset                  | Writable directory for people, accounts and invites; turns on the Admin page |
-| `FDB_DASHBOARD_DATA_DIR`             | unset                  | Where new people's data is created; needed with the config directory         |
-| `FDB_DASHBOARD_ADMINS`               | unset                  | Comma-separated usernames of administrators                                  |
-| `FDB_DASHBOARD_CONFIG`               | unset                  | Path to the people configuration file                                        |
-| `FDB_DASHBOARD_PEOPLE`               | unset                  | People configuration as inline JSON                                          |
-| `FDB_HOME`                           | `~/.fuck_data_brokers` | Data directory when no people configuration is provided                      |
-| `FDB_DASHBOARD_URL`                  | unset                  | Public base URL; enables short digest emails with a dashboard link           |
-| `FDB_DASHBOARD_AUTH`                 | `password`             | `password`, `oidc` or `proxy`                                                |
-| `FDB_DASHBOARD_USERNAME`             | `admin`                | Username for the single-password login                                       |
-| `FDB_DASHBOARD_PASSWORD`             | unset                  | Login password; `FDB_DASHBOARD_PASSWORD_FILE` can point to a file            |
-| `FDB_DASHBOARD_USERS_FILE`           | unset                  | JSON file containing usernames and password hashes                           |
-| `FDB_DASHBOARD_OIDC_ISSUER`          | unset                  | Provider issuer URL                                                          |
-| `FDB_DASHBOARD_OIDC_CLIENT_ID`       | unset                  | Client ID registered with the provider                                       |
-| `FDB_DASHBOARD_OIDC_CLIENT_SECRET`   | unset                  | Client secret; `FDB_DASHBOARD_OIDC_CLIENT_SECRET_FILE` can point to a file   |
-| `FDB_DASHBOARD_OIDC_NAME`            | `single sign-on`       | Provider name on the sign-in button                                          |
-| `FDB_DASHBOARD_OIDC_USERNAME_CLAIM`  | `preferred_username`   | Claim matched against `users`; `email` must be verified                      |
-| `FDB_DASHBOARD_OIDC_GROUPS_CLAIM`    | `groups`               | Claim matched against `groups`                                               |
-| `FDB_DASHBOARD_OIDC_SCOPES`          | `openid profile email` | Requested scopes; `groups` is added when needed and offered                  |
-| `FDB_DASHBOARD_OIDC_SESSION_SECONDS` | `43200`                | Length of an OIDC session                                                    |
-| `FDB_DASHBOARD_OIDC_ALLOW_HTTP`      | `false`                | Allow plain HTTP beyond localhost                                            |
-| `FDB_DASHBOARD_PROXY_HEADER`         | `X-authentik-username` | Identity header supplied by the trusted proxy                                |
-| `FDB_DASHBOARD_PROXY_GROUPS_HEADER`  | unset                  | Comma- or pipe-separated groups supplied by the trusted proxy                |
-| `FDB_DASHBOARD_TRUSTED_PROXIES`      | unset                  | Comma-separated trusted proxy IP addresses or networks                       |
-| `FDB_DASHBOARD_REFRESH_SECONDS`      | `1800`                 | Interval between mailbox checks; `0` disables periodic checks                |
-| `FDB_DASHBOARD_HOST`                 | `127.0.0.1`            | Listening address; the container uses `0.0.0.0`                              |
-| `FDB_DASHBOARD_PORT`                 | `8081`                 | Listening port                                                               |
-| `FDB_DASHBOARD_STATIC`               | `dist`                 | Directory holding the built web app                                          |
-| `FDB_GMAIL_CLIENT_ID`                | unset                  | Google OAuth client ID shared by everyone on this instance                   |
-| `FDB_GMAIL_CLIENT_SECRET`            | unset                  | Client secret for that shared Gmail client                                   |
-| `FDB_GRAPH_CLIENT_ID`                | unset                  | Microsoft app registration ID shared by everyone on this instance            |
-| `FDB_GRAPH_TENANT`                   | `common`               | Microsoft tenant for that app registration                                   |
-| `FDB_DASHBOARD_ALLOW_PRIVATE_MAIL`   | `false`                | Allow SMTP and IMAP servers on private or local addresses                    |
-| `FDB_SCHEDULED_SEND`                 | `false`                | Set when another job sends queued mail; changes digest wording               |
-| `FDB_CLI`                            | built in               | Command name shown in digest instructions                                    |
-| `PROMPT_TOKEN`                       | unset                  | Secret that signs digest confirmation links                                  |
-| `PROMPT_PUBLIC_URL`                  | unset                  | Public address of those links; both are needed to add links                  |
-| `NTFY_URL`                           | unset                  | ntfy server told when a scheduled digest cannot be sent                      |
-| `NTFY_TOPIC`                         | unset                  | ntfy topic                                                                   |
-| `NTFY_TOKEN`                         | unset                  | ntfy access token; all three are needed                                      |
+| Variable                             | Default                | Purpose                                                                                                            |
+| ------------------------------------ | ---------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `FDB_DASHBOARD_CONFIG_DIR`           | unset                  | Writable directory for people, accounts and invites; turns on the Admin page                                       |
+| `FDB_DASHBOARD_DATA_DIR`             | unset                  | Where new people's data is created; needed with the config directory                                               |
+| `FDB_DASHBOARD_ADMINS`               | unset                  | Comma-separated usernames of administrators                                                                        |
+| `FDB_DASHBOARD_CONFIG`               | unset                  | Path to the people configuration file                                                                              |
+| `FDB_DASHBOARD_PEOPLE`               | unset                  | People configuration as inline JSON                                                                                |
+| `FDB_HOME`                           | `~/.fuck_data_brokers` | Data directory when no people configuration is provided                                                            |
+| `FDB_DASHBOARD_URL`                  | unset                  | Public base URL; enables short digest emails with a dashboard link. Admin can save this when the variable is unset |
+| `FDB_DASHBOARD_AUTH`                 | `password`             | `password`, `oidc` or `proxy`                                                                                      |
+| `FDB_DASHBOARD_USERNAME`             | `admin`                | Username for the single-password login                                                                             |
+| `FDB_DASHBOARD_PASSWORD`             | unset                  | Login password; `FDB_DASHBOARD_PASSWORD_FILE` can point to a file                                                  |
+| `FDB_DASHBOARD_USERS_FILE`           | unset                  | JSON file containing usernames and password hashes                                                                 |
+| `FDB_DASHBOARD_OIDC_ISSUER`          | unset                  | Provider issuer URL                                                                                                |
+| `FDB_DASHBOARD_OIDC_CLIENT_ID`       | unset                  | Client ID registered with the provider                                                                             |
+| `FDB_DASHBOARD_OIDC_CLIENT_SECRET`   | unset                  | Client secret; `FDB_DASHBOARD_OIDC_CLIENT_SECRET_FILE` can point to a file                                         |
+| `FDB_DASHBOARD_OIDC_NAME`            | `single sign-on`       | Provider name on the sign-in button                                                                                |
+| `FDB_DASHBOARD_OIDC_USERNAME_CLAIM`  | `preferred_username`   | Claim matched against `users`; `email` must be verified                                                            |
+| `FDB_DASHBOARD_OIDC_GROUPS_CLAIM`    | `groups`               | Claim matched against `groups`                                                                                     |
+| `FDB_DASHBOARD_OIDC_SCOPES`          | `openid profile email` | Requested scopes; `groups` is added when needed and offered                                                        |
+| `FDB_DASHBOARD_OIDC_SESSION_SECONDS` | `43200`                | Length of an OIDC session                                                                                          |
+| `FDB_DASHBOARD_OIDC_ALLOW_HTTP`      | `false`                | Allow plain HTTP beyond localhost                                                                                  |
+| `FDB_DASHBOARD_PROXY_HEADER`         | `X-authentik-username` | Identity header supplied by the trusted proxy                                                                      |
+| `FDB_DASHBOARD_PROXY_GROUPS_HEADER`  | unset                  | Comma- or pipe-separated groups supplied by the trusted proxy                                                      |
+| `FDB_DASHBOARD_TRUSTED_PROXIES`      | unset                  | Comma-separated trusted proxy IP addresses or networks                                                             |
+| `FDB_DASHBOARD_REFRESH_SECONDS`      | `1800`                 | Interval between mailbox checks; `0` disables periodic checks. Admin can save this when the variable is unset      |
+| `FDB_DASHBOARD_HOST`                 | `127.0.0.1`            | Listening address; the container uses `0.0.0.0`                                                                    |
+| `FDB_DASHBOARD_PORT`                 | `8081`                 | Listening port                                                                                                     |
+| `FDB_DASHBOARD_STATIC`               | `dist`                 | Directory holding the built web app                                                                                |
+| `FDB_GMAIL_CLIENT_ID`                | unset                  | Google OAuth client ID shared by everyone on this instance                                                         |
+| `FDB_GMAIL_CLIENT_SECRET`            | unset                  | Client secret for that shared Gmail client                                                                         |
+| `FDB_GRAPH_CLIENT_ID`                | unset                  | Microsoft app registration ID shared by everyone on this instance                                                  |
+| `FDB_GRAPH_TENANT`                   | `common`               | Microsoft tenant for that app registration                                                                         |
+| `FDB_DASHBOARD_ALLOW_PRIVATE_MAIL`   | `false`                | Allow SMTP and IMAP servers on private or local addresses                                                          |
+| `FDB_SCHEDULED_SEND`                 | `false`                | Set when another job sends queued mail; changes digest wording                                                     |
+| `FDB_CLI`                            | built in               | Command name shown in digest instructions                                                                          |
+| `PROMPT_TOKEN`                       | unset                  | Secret that signs digest confirmation links                                                                        |
+| `PROMPT_PUBLIC_URL`                  | unset                  | Public address of those links; both are needed to add links                                                        |
+| `NTFY_URL`                           | unset                  | ntfy server told when a scheduled digest cannot be sent                                                            |
+| `NTFY_TOPIC`                         | unset                  | ntfy topic                                                                                                         |
+| `NTFY_TOKEN`                         | unset                  | ntfy access token; all three are needed                                                                            |
 
 The dashboard uses the upstream tool's credential storage. It also supports a `gmail-credentials.json` file in a person's data directory for container deployments that store Gmail credentials there.
 
@@ -279,7 +284,7 @@ fdb-dashboard scheduled-digest
 fdb-dashboard serve-actions
 ```
 
-Without `--person`, `digest` and `refresh` process every configured person. Schedule the digest with cron or another scheduler. The email contains counts, recent changes, errors, and a link to the dashboard. `scheduled-digest` reads the mailbox first and then sends the digest; it sends nothing to brokers. `serve-actions` serves the signed confirmation links.
+Without `--person`, `digest` and `refresh` process every configured person. While `serve` is running, the dashboard can run each person's weekly FDB job and digest from the times saved in **Settings** or **Admin**. Keep using cron only if you leave those in-app schedules off; do not run both, or the jobs will run twice. The digest email contains counts, recent changes, errors, and a link to the dashboard. `scheduled-digest` reads the mailbox first and then sends the digest; it sends nothing to brokers. `serve-actions` serves the signed confirmation links.
 
 ## Compatibility
 

@@ -6,7 +6,6 @@ import email.policy
 import hashlib
 import hmac
 import json
-import os
 import re
 import signal
 import time
@@ -25,11 +24,15 @@ TTL = 30 * 86400
 
 
 def enabled() -> bool:
-    return bool(os.environ.get("PROMPT_TOKEN") and os.environ.get("PROMPT_PUBLIC_URL"))
+    from . import config
+
+    return bool(config.prompt_token() and config.prompt_url())
 
 
 def sign(purpose: str, value: str) -> str:
-    secret = os.environ.get("PROMPT_TOKEN", "")
+    from . import config
+
+    secret = config.prompt_token()
     if not secret:
         raise Unavailable("Confirmation links are not configured.", 503)
     return hmac.new(secret.encode(), (purpose + "\0" + value).encode(), hashlib.sha256).hexdigest()
@@ -60,7 +63,9 @@ def link(state: dict[str, Any], action: str, key: str, ref: str = "") -> str:
         "expires": int(time.time()) + TTL,
     }
     body = encode(json.dumps(payload, separators=(",", ":")).encode())
-    base = os.environ.get("PROMPT_PUBLIC_URL", "").rstrip("/")
+    from . import config
+
+    base = config.prompt_url()
     return f"{base}/p/data-brokers/{body}.{sign('data-brokers-link', body)}"
 
 

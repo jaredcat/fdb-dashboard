@@ -133,6 +133,7 @@ class Admins(Managed):
             (PEOPLE, None),
             (PEOPLE, {"slug": "x", "name": "X"}),
             ("/api/admin/invite", {"slug": "robin"}),
+            ("/api/admin/access", {"slug": "robin", "users": ["robin"]}),
             (CLIENT, None),
             (CLIENT, {"provider": "gmail"}),
         ):
@@ -211,6 +212,93 @@ class Admins(Managed):
         self.assertEqual(self.request("/api/people/robin", headers=user)[0], 200)
         self.assertEqual(self.request("/api/people/robin", headers=owner)[0], 404)
 
+    def test_edit_access(self) -> None:
+        cookie = self.bootstrap()
+        self.assertEqual(self.create(cookie, "mine", users=["owner"])[0], 200)
+        self.assertEqual(self.create(cookie)[0], 200)
+        token = self.token(cookie)
+        body = {"token": token, "username": "robin", "password": PASSWORD}
+        invitee = self.request("/api/invite", body)[2]["Set-Cookie"].split(";")[0]
+        access = "/api/admin/access"
+        self.assertEqual(self.request("/api/people/robin", cookie=cookie)[0], 404)
+        self.assertEqual(
+            self.request(access, {"slug": "missing", "users": ["owner"]}, cookie)[0], 404
+        )
+        self.assertEqual(self.request(access, {"slug": "robin", "users": ["*"]}, cookie)[0], 400)
+        self.assertEqual(
+            self.request(
+                access, {"slug": "robin", "users": ["robin"], "groups": ["family"]}, cookie
+            )[0],
+            400,
+        )
+        self.assertEqual(
+            self.request(access, {"slug": "robin", "users": ["bad name"]}, cookie)[0], 400
+        )
+        status, listed, _ = self.request(
+            access, {"slug": "robin", "users": ["robin", "owner"]}, cookie
+        )
+        self.assertEqual(status, 200, listed)
+        robin = next(person for person in listed["people"] if person["slug"] == "robin")
+        self.assertEqual(robin["users"], ["robin", "owner"])
+        saved = self.saved("people.json")["robin"]
+        self.assertEqual((saved["name"], saved["users"]), ("Robin", ["robin", "owner"]))
+        self.assertEqual(self.request("/api/people/robin", cookie=cookie)[0], 200)
+        self.assertEqual(self.request("/api/people/robin", cookie=invitee)[0], 200)
+        session = self.request("/api/session", cookie=cookie)[1]
+        self.assertEqual({person["slug"] for person in session["people"]}, {"mine", "robin"})
+        self.assertEqual(self.request(access, {"slug": "robin", "users": []}, cookie)[0], 200)
+        self.assertTrue(
+            next(
+                person
+                for person in self.request(PEOPLE, cookie=cookie)[1]["people"]
+                if person["slug"] == "robin"
+            )["invitable"]
+        )
+        self.assertEqual(self.request("/api/people/robin", cookie=invitee)[0], 404)
+
+    def test_edit_proxy_access(self) -> None:
+        os.environ.update(
+            FDB_DASHBOARD_AUTH="proxy",
+            FDB_DASHBOARD_TRUSTED_PROXIES="127.0.0.0/8",
+            FDB_DASHBOARD_ADMINS="owner",
+            FDB_DASHBOARD_PROXY_GROUPS_HEADER="X-authentik-groups",
+        )
+        self.start()
+        owner = {"X-authentik-username": "owner"}
+        access = "/api/admin/access"
+        self.assertEqual(
+            self.request(
+                PEOPLE, {"slug": "robin", "name": "Robin", "users": ["robin"]}, headers=owner
+            )[0],
+            200,
+        )
+        self.assertEqual(self.request("/api/people/robin", headers=owner)[0], 404)
+        self.assertEqual(self.request(access, {"slug": "robin"}, headers=owner)[0], 400)
+        self.assertEqual(
+            self.request(access, {"slug": "robin", "users": ["*"]}, headers=owner)[0], 400
+        )
+        self.assertEqual(
+            self.request(access, {"slug": "missing", "users": ["robin"]}, headers=owner)[0], 404
+        )
+        status, listed, _ = self.request(
+            access, {"slug": "robin", "users": ["robin", "owner"]}, headers=owner
+        )
+        self.assertEqual(status, 200, listed)
+        self.assertEqual(self.request("/api/people/robin", headers=owner)[0], 200)
+        self.assertEqual(
+            self.request("/api/people/robin", headers={"X-authentik-username": "robin"})[0],
+            200,
+        )
+        self.assertEqual(
+            self.request(access, {"slug": "robin", "groups": ["family"]}, headers=owner)[0], 200
+        )
+        helper = {"X-authentik-username": "alex", "X-authentik-groups": "family"}
+        self.assertEqual(self.request("/api/people/robin", headers=helper)[0], 200)
+        self.assertEqual(
+            self.request("/api/people/robin", headers={"X-authentik-username": "alex"})[0],
+            404,
+        )
+
     def test_oidc_learns_new_people(self) -> None:
         os.environ.update(
             FDB_DASHBOARD_AUTH="oidc",
@@ -228,6 +316,9 @@ class Admins(Managed):
             provider.back("/robin?view=settings&tab=all"), "/robin?view=settings&tab=all"
         )
         self.assertEqual(provider.groups, {"family"})
+        admin.update(self.app, {"slug": "robin", "users": ["robin"], "groups": ["helpers"]})
+        self.assertEqual(provider.groups, {"helpers"})
+        self.assertEqual(self.app.people["robin"]["users"], ["robin"])
 
 
 class Invites(Managed):

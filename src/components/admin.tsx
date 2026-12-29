@@ -4,11 +4,14 @@ import { api, ApiError } from "../lib/api";
 import type {
   AdminPeople,
   AdminPerson,
+  InstanceSettings,
   MailClient,
   MailClients,
   MailProvider,
 } from "../lib/types";
+import { InstanceForm } from "./instance-settings";
 import { Modal } from "./modal";
+import { ScheduleDialog, when } from "./schedule";
 import { CopyButton, External } from "./shared";
 
 interface InviteLink {
@@ -205,6 +208,128 @@ function CreatePerson({
         {label}
       </button>
     </form>
+  );
+}
+
+function EditAccess({
+  mode,
+  person,
+  save,
+  close,
+}: Readonly<{
+  mode: string;
+  person: AdminPerson;
+  save: (body: object) => Promise<void>;
+  close: () => void;
+}>) {
+  const isPassword = mode === "password";
+  const [users, setUsers] = useState(person.users.join(", "));
+  const [groups, setGroups] = useState(person.groups.join(", "));
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function send(event: React.SyntheticEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      await save({
+        slug: person.slug,
+        users: names(users),
+        groups: isPassword ? [] : names(groups),
+      });
+      close();
+    } catch (error_) {
+      setError((error_ as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal
+      title={`Who can open ${person.name}'s dashboard`}
+      close={() => {
+        if (!busy) close();
+      }}
+    >
+      <form
+        onSubmit={(event) => {
+          void send(event);
+        }}
+      >
+        <fieldset disabled={busy}>
+          {isPassword ? (
+            <label className="field">
+              <span>Usernames</span>
+              <input
+                name="edit-users"
+                autoComplete="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                value={users}
+                onChange={(event) => {
+                  setUsers(event.target.value);
+                }}
+              />
+              <small className="muted">
+                Local login names, separated by commas. Add another account to
+                let someone help with this dashboard. Leave this empty if nobody
+                should sign in yet.
+              </small>
+            </label>
+          ) : (
+            <div className="profile-grid">
+              <label className="field">
+                <span>Usernames</span>
+                <input
+                  name="edit-users"
+                  autoComplete="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  value={users}
+                  onChange={(event) => {
+                    setUsers(event.target.value);
+                  }}
+                />
+                <small className="muted">
+                  As your sign-in provider sends them, separated by commas.
+                </small>
+              </label>
+              <label className="field">
+                <span>Groups</span>
+                <input
+                  name="edit-groups"
+                  autoComplete="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  value={groups}
+                  onChange={(event) => {
+                    setGroups(event.target.value);
+                  }}
+                />
+                <small className="muted">
+                  Everyone in these groups can open this dashboard.
+                </small>
+              </label>
+            </div>
+          )}
+        </fieldset>
+        {error && (
+          <p className="error" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="buttons dialog-actions">
+          <button type="button" disabled={busy} onClick={close}>
+            Cancel
+          </button>
+          <button type="submit" className="primary" disabled={busy}>
+            {busy ? "Saving…" : "Save"}
+          </button>
+        </div>
+      </form>
+    </Modal>
   );
 }
 
@@ -468,18 +593,23 @@ export function Admin({
 }: Readonly<{ user: string; changed: () => Promise<void> }>) {
   const [list, setList] = useState<AdminPeople | null>(null);
   const [clients, setClients] = useState<MailClients | null>(null);
+  const [settings, setSettings] = useState<InstanceSettings | null>(null);
   const [links, setLinks] = useState<Record<string, InviteLink>>({});
+  const [editing, setEditing] = useState<AdminPerson | null>(null);
+  const [scheduling, setScheduling] = useState<AdminPerson | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
 
   const load = useCallback(async () => {
     try {
-      const [people, saved] = await Promise.all([
+      const [people, saved, instance] = await Promise.all([
         api<AdminPeople>("/api/admin/people"),
         api<MailClients>("/api/admin/oauth-client"),
+        api<InstanceSettings>("/api/admin/settings"),
       ]);
       setList(people);
       setClients(saved);
+      setSettings(instance);
       setError("");
     } catch (error_) {
       if (error_ instanceof ApiError && error_.status === 401) void changed();
@@ -511,8 +641,8 @@ export function Admin({
         <div>
           <h1>Admin</h1>
           <p className="muted">
-            Add people and set up mailbox sign-in. Other people's requests and
-            mail stay private to them.
+            Add people, set weekly run times, and manage instance settings.
+            Other people's requests and mail stay private to them.
           </p>
         </div>
       </div>
@@ -550,6 +680,14 @@ export function Admin({
                       <p className="muted">
                         /{person.slug} · {access(person)}
                       </p>
+                      <p className="muted">
+                        {person.schedule.fdb_enabled
+                          ? `Next FDB run: ${when(person.schedule.next_fdb, person.schedule.timezone)}`
+                          : "Weekly FDB run is off"}
+                        {person.schedule.last_error
+                          ? ` · ${person.schedule.last_error}`
+                          : ""}
+                      </p>
                     </div>
                     <span
                       className={
@@ -574,19 +712,39 @@ export function Admin({
                       </div>
                     </div>
                   )}
-                  {person.invitable && (
+                  <div className="buttons">
                     <button
                       type="button"
                       disabled={!!busy}
                       onClick={() => {
-                        void invite(person.slug);
+                        setEditing(person);
                       }}
                     >
-                      {person.invited_until
-                        ? "Replace invite link"
-                        : "Create invite link"}
+                      Edit
                     </button>
-                  )}
+                    <button
+                      type="button"
+                      disabled={!!busy}
+                      onClick={() => {
+                        setScheduling(person);
+                      }}
+                    >
+                      Schedule
+                    </button>
+                    {person.invitable && (
+                      <button
+                        type="button"
+                        disabled={!!busy}
+                        onClick={() => {
+                          void invite(person.slug);
+                        }}
+                      >
+                        {person.invited_until
+                          ? "Replace invite link"
+                          : "Create invite link"}
+                      </button>
+                    )}
+                  </div>
                 </li>
               );
             })}
@@ -601,6 +759,40 @@ export function Admin({
             }}
           />
         </section>
+      )}
+      {list && editing && (
+        <EditAccess
+          mode={list.mode}
+          person={editing}
+          close={() => {
+            setEditing(null);
+          }}
+          save={async (body) => {
+            setList(await api<AdminPeople>("/api/admin/access", body));
+            await changed();
+          }}
+        />
+      )}
+      {scheduling && (
+        <ScheduleDialog
+          name={scheduling.name}
+          slug={scheduling.slug}
+          close={() => {
+            setScheduling(null);
+            void load();
+          }}
+        />
+      )}
+      {settings && (
+        <InstanceForm
+          key={`${settings.url.value}:${String(settings.refresh_seconds.value)}:${String(settings.ntfy_token_set)}`}
+          settings={settings}
+          save={async (body) => {
+            setSettings(
+              await api<InstanceSettings>("/api/admin/settings", body),
+            );
+          }}
+        />
       )}
       {clients &&
         (["gmail", "graph"] as const).map((provider) => (

@@ -1,6 +1,6 @@
 [project]
 name = "fdb-dashboard"
-version = "1.0.0"
+version = "1.2.0"
 description = "Web dashboard for fuck_data_brokers"
 readme = "README.md"
 license = "MIT"
