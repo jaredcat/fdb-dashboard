@@ -1,10 +1,39 @@
 [project]
 name = "fdb-dashboard"
 version = "1.2.0"
-description = "Web dashboard for fuck_data_brokers"
+description = "Self-hosted web dashboard for fuck_data_brokers: deletion requests, broker replies, and opt-out tasks."
 readme = "README.md"
 license = "MIT"
+license-files = ["LICENSE", "THIRD_PARTY_LICENSE"]
+authors = [{ name = "jaredcat" }]
 requires-python = ">=3.11"
+keywords = [
+    "privacy",
+    "data brokers",
+    "opt-out",
+    "deletion request",
+    "dashboard",
+    "self-hosted",
+    "ccpa",
+    "gdpr",
+]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Environment :: Web Environment",
+    "Intended Audience :: System Administrators",
+    "Intended Audience :: End Users/Desktop",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Topic :: Internet :: WWW/HTTP",
+    "Topic :: Security",
+    "Topic :: System :: Systems Administration",
+]
 # Pinned exactly: the dashboard calls upstream's internal Python modules and
 # shares state.json with scheduled runs of the same release.
 dependencies = [
@@ -12,11 +41,16 @@ dependencies = [
     "pyjwt[crypto]>=2.15.1",
 ]
 
+[project.urls]
+Homepage = "https://github.com/jaredcat/fdb-dashboard"
+Source = "https://github.com/jaredcat/fdb-dashboard"
+Issues = "https://github.com/jaredcat/fdb-dashboard/issues"
+
 [project.scripts]
 fdb-dashboard = "fdb_dashboard.cli:main"
 
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
