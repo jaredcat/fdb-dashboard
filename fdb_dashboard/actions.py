@@ -1,41 +1,20 @@
-"""Signed, confirmed tracking actions for the weekly digest."""
+"""Dashboard actions, original emails, and encoding helpers."""
 
 import base64
 import email
 import email.policy
 import hashlib
-import hmac
 import json
 import re
-import signal
-import time
 import urllib.parse
 from email.message import EmailMessage, Message
 from html.parser import HTMLParser
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, cast
 
-from fuck_data_brokers import clock, errors, records, regions, storage, tracker
+from fuck_data_brokers import clock, records, regions, storage, tracker
 
 from . import core
 from .core import Unavailable
-
-TTL = 30 * 86400
-
-
-def enabled() -> bool:
-    from . import config
-
-    return bool(config.prompt_token() and config.prompt_url())
-
-
-def sign(purpose: str, value: str) -> str:
-    from . import config
-
-    secret = config.prompt_token()
-    if not secret:
-        raise Unavailable("Confirmation links are not configured.", 503)
-    return hmac.new(secret.encode(), (purpose + "\0" + value).encode(), hashlib.sha256).hexdigest()
 
 
 def encode(value: bytes) -> str:
@@ -51,38 +30,6 @@ def fingerprint(request: dict[str, Any] | None) -> str:
         [line for line in request.get("log", []) if "form submitted" in line.lower()],
     ]
     return hashlib.sha256(json.dumps(value).encode()).hexdigest()[:20]
-
-
-def link(state: dict[str, Any], action: str, key: str, ref: str = "") -> str:
-    request = state["requests"].get(ref)
-    payload = {
-        "action": action,
-        "key": key,
-        "ref": ref,
-        "fingerprint": fingerprint(request),
-        "expires": int(time.time()) + TTL,
-    }
-    body = encode(json.dumps(payload, separators=(",", ":")).encode())
-    from . import config
-
-    base = config.prompt_url()
-    return f"{base}/p/data-brokers/{body}.{sign('data-brokers-link', body)}"
-
-
-def decode(token: object) -> dict[str, Any]:
-    try:
-        if not isinstance(token, str) or len(token) > 2048:
-            raise ValueError
-        body, signature = token.split(".")
-        expected = sign("data-brokers-link", body)
-        if not hmac.compare_digest(signature, expected):
-            raise ValueError
-        payload = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
-    except (ValueError, TypeError):
-        raise Unavailable("This confirmation link is invalid.") from None
-    if payload["expires"] <= time.time():
-        raise Unavailable("This confirmation link has expired. Use the latest digest.")
-    return payload
 
 
 class MailHTML(HTMLParser):
@@ -296,11 +243,6 @@ def view_email(payload: dict[str, Any]) -> dict[str, Any]:
         }
 
 
-def process(token: object, confirm: bool = False) -> dict[str, Any]:
-    """Handle a signed email link."""
-    return process_payload(decode(token), confirm)
-
-
 def record(state: dict[str, Any], action: str, key: str, ref: str, actor: str) -> None:
     state.setdefault("dashboard_history", []).append(
         {
@@ -330,39 +272,13 @@ def _check_action(payload: dict[str, Any], state: dict[str, Any], data: dict[str
         or not regions.allowed(state, request)
     ):
         raise Unavailable(
-            "This request has changed since the email was sent. Use the latest digest."
+            "This request has changed since the dashboard was loaded. Refresh and try again."
         )
     return request
 
 
 def _mail_item(data: dict[str, Any], key: str) -> Any:
     return data.get("messages", {}).get(key, {})
-
-
-def _action_details(
-    payload: dict[str, Any], state: dict[str, Any], data: dict[str, Any], request: Any
-) -> tuple[str, list[list[str]]]:
-    """What the action is about, and the details shown with it."""
-    from . import digest
-
-    key = payload["key"]
-    ref = payload["ref"]
-    details: list[list[str]] = []
-    if ref:
-        broker = state["brokers"].get(request["broker"], {})
-        company = digest.clean(broker.get("name") or request["broker"])
-        target = f"{company} [{ref}]"
-        details.append(["Company", company])
-        details.append(["Request", ref])
-    else:
-        target = digest.clean(_mail_item(data, key).get("subject") or "this email")
-
-    if key.startswith("mail-"):
-        item = _mail_item(data, key)
-        details.append(["Email", digest.clean(item.get("subject") or "(no subject)")])
-        if item.get("sender"):
-            details.append(["From", digest.clean(item["sender"])])
-    return target, details
 
 
 def _check_submit(payload: dict[str, Any], data: dict[str, Any], request: Any) -> bool:
@@ -380,29 +296,6 @@ def _check_submit(payload: dict[str, Any], data: dict[str, Any], request: Any) -
     if not waiting and not redirected:
         raise Unavailable("This request is no longer waiting for a form.")
     return waiting
-
-
-def _reminder_text(data: dict[str, Any], key: str) -> str:
-    reminders = {
-        "click_link": "Confirm the request using the link in the company's email",
-        "use_form": "Submit the form requested in the company's email",
-        "wants_id": "Review the company's request for identification",
-        "wants_details": "Review the company's request for additional information",
-        "refused": "Review the company's refusal",
-        "moved": "Review the company's suggested contact address",
-    }
-    if key.startswith("mail-"):
-        return reminders.get(_mail_item(data, key).get("kind"), "Review this email")
-    if key.startswith("form-"):
-        return "Submit the company's form"
-    if key.startswith("complaint-"):
-        return "Decide how to proceed with an unresolved request"
-    return {
-        "bounced": "Find another way to contact the company after an email bounced",
-        "form_blocked": "Resolve a problem with the company's form",
-        "id_wall": "Decide how to respond to the company's identification requirement",
-        "refused": "Decide how to respond to the company's refusal",
-    }.get(key.split("-req-")[0], "Review this request")
 
 
 def _add_once(values: list[str], value: str) -> None:
@@ -432,7 +325,7 @@ def _record_submit(
     # Keep the dismissal with the request so both changes are saved together.
     if key.startswith("mail-"):
         _add_once(state.setdefault("digest_dismissed", []), key)
-    record(state, "submit", key, payload["ref"], payload.get("actor", "email link"))
+    record(state, "submit", key, payload["ref"], payload.get("actor", "dashboard"))
     storage.save(state)
 
 
@@ -443,133 +336,25 @@ def _record_dismiss(payload: dict[str, Any], state: dict[str, Any], data: dict[s
     _add_once(data.setdefault("dismissed", []), key)
     digest.save(data)
     action = "handled" if payload.get("handled") else "dismiss"
-    record(state, action, key, payload["ref"], payload.get("actor", "email link"))
+    record(state, action, key, payload["ref"], payload.get("actor", "dashboard"))
     storage.save(state)
 
 
-def process_payload(payload: dict[str, Any], confirm: bool = False) -> dict[str, Any]:
-    """Handle an action; the dashboard passes payloads it has authenticated."""
+def process_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    """Handle an action the dashboard has already authenticated."""
     from . import digest
 
-    if payload["action"] == "view":
-        return view_email(payload)
     with core.person():
         state = storage.load()
         data = digest.load()
         action = payload["action"]
         request = _check_action(payload, state, data)
-        target, details = _action_details(payload, state, data, request)
-
         waiting = False
         if action == "submit":
             waiting = _check_submit(payload, data, request)
-            title = "Have you submitted this form?"
-            message = (
-                "Only confirm if you have already submitted the form on the company's website. "
-                "This records the form as submitted and continues tracking the company's response. "
-                "It does not submit a form or send an email."
-            )
-        elif action == "dismiss":
-            title = "Dismiss this reminder?"
-            details.append(["Reminder", _reminder_text(data, payload["key"])])
-            message = (
-                "This reminder will be hidden from future weekly digests. "
-                "Your request will keep its current status, and no email will be sent."
-            )
-        else:
-            raise Unavailable("This confirmation link is invalid.")
-
-        if not confirm:
-            return {
-                "title": title,
-                "message": message,
-                "details": details,
-                "button": "Yes, I submitted the form" if action == "submit" else "Dismiss reminder",
-            }
-
-        if action == "submit":
             _record_submit(payload, state, request, waiting)
-            return {
-                "title": "Form recorded as submitted",
-                "message": f"The form for {target} is recorded as submitted. You can close this page.",
-                "result": "The tool will continue tracking the company's response. You can close this page.",
-                "details": details,
-            }
-
+            return {"title": "Form recorded as submitted"}
+        if action != "dismiss":
+            raise Unavailable("This action is invalid.")
         _record_dismiss(payload, state, data)
-        return {
-            "title": "Reminder dismissed",
-            "message": f"The reminder for {target} will no longer appear in your digest. You can close this page.",
-            "result": "This reminder will no longer appear in your weekly digest. You can close this page.",
-            "details": details,
-        }
-
-
-class Handler(BaseHTTPRequestHandler):
-    server_version = "data-brokers"
-
-    def log_message(self, format: str, *args: Any) -> None:
-        # Silence the default per-request access log.
-        pass
-
-    def reply(self, status: int, payload: dict[str, Any]) -> None:
-        body = json.dumps(payload).encode()
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(body)
-
-    def do_POST(self) -> None:
-        if self.path != "/actions":
-            self.reply(404, {"error": "not found"})
-            return
-        if not enabled() or not hmac.compare_digest(
-            self.headers.get("Authorization", "").encode(),
-            ("Bearer " + sign("data-brokers-internal", "prompt")).encode(),
-        ):
-            self.reply(401, {"error": "unauthorized"})
-            return
-        try:
-            length = int(self.headers.get("Content-Length") or 0)
-            if length <= 0 or length > 4096:
-                raise ValueError
-            parsed = json.loads(self.rfile.read(length))
-            if not isinstance(parsed, dict):
-                raise TypeError
-            data = cast("dict[str, Any]", parsed)
-            if not isinstance(data.get("confirm", False), bool):
-                raise TypeError
-        except (ValueError, TypeError):
-            self.reply(400, {"error": "Invalid request."})
-            return
-        try:
-            result = process(data.get("token"), data.get("confirm", False))
-            self.reply(200, result)
-        except Unavailable as error:
-            self.reply(error.status, {"error": str(error)})
-        except errors.Oops:
-            self.reply(
-                503,
-                {"error": "The data broker tool is busy or unavailable. Try again in a moment."},
-            )
-        except Exception as error:  # noqa: BLE001 - return a retryable error to the prompt service
-            print(f"Confirmation action failed: {type(error).__name__}", flush=True)
-            self.reply(
-                500,
-                {"error": "The action could not be completed. Try again later."},
-            )
-
-
-def serve() -> int:
-    def stop(*_: object) -> None:
-        raise SystemExit(0)
-
-    signal.signal(signal.SIGTERM, stop)
-    server = ThreadingHTTPServer(("0.0.0.0", 8080), Handler)  # noqa: S104 - served to other containers
-    try:
-        server.serve_forever()  # NOSONAR(S5332) - internal service between containers
-    finally:
-        server.server_close()
-    return 0
+        return {"title": "Reminder dismissed"}

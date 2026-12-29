@@ -242,8 +242,6 @@ The proxy must remove incoming identity headers and set the header itself after 
 | `FDB_DASHBOARD_ALLOW_PRIVATE_MAIL`   | `false`                | Allow SMTP and IMAP servers on private or local addresses                                                          |
 | `FDB_SCHEDULED_SEND`                 | `false`                | Set when another job sends queued mail; changes digest wording                                                     |
 | `FDB_CLI`                            | built in               | Command name shown in digest instructions                                                                          |
-| `PROMPT_TOKEN`                       | unset                  | Secret that signs digest confirmation links                                                                        |
-| `PROMPT_PUBLIC_URL`                  | unset                  | Public address of those links; both are needed to add links                                                        |
 | `NTFY_URL`                           | unset                  | ntfy server told when a scheduled digest cannot be sent                                                            |
 | `NTFY_TOPIC`                         | unset                  | ntfy topic                                                                                                         |
 | `NTFY_TOKEN`                         | unset                  | ntfy access token; all three are needed                                                                            |
@@ -281,10 +279,9 @@ fdb-dashboard digest-to --person john you@example.com
 fdb-dashboard digest-done --person john KEY
 fdb-dashboard connect-gmail --person john
 fdb-dashboard scheduled-digest
-fdb-dashboard serve-actions
 ```
 
-Without `--person`, `digest` and `refresh` process every configured person. While `serve` is running, the dashboard can run each person's weekly FDB job and digest from the times saved in **Settings** or **Admin**. Keep using cron only if you leave those in-app schedules off; do not run both, or the jobs will run twice. The digest email contains counts, recent changes, errors, and a link to the dashboard. `scheduled-digest` reads the mailbox first and then sends the digest; it sends nothing to brokers. `serve-actions` serves the signed confirmation links.
+Without `--person`, `digest` and `refresh` process every configured person. While `serve` is running, the dashboard can run each person's weekly FDB job and digest from the times saved in **Settings** or **Admin**. Keep using cron only if you leave those in-app schedules off; do not run both, or the jobs will run twice. The digest email contains counts, recent changes, errors, and a link to the dashboard. `scheduled-digest` reads the mailbox first and then sends the digest; it sends nothing to brokers.
 
 ## Compatibility
 

@@ -383,8 +383,6 @@ def settings() -> dict[str, Any]:
             "value": config.allow_private_mail(),
             "managed": private_managed,
         },
-        "prompt_public_url": _shown("PROMPT_PUBLIC_URL", "prompt_public_url"),
-        "prompt_ready": bool(config.prompt_token() and config.prompt_url()),
         "ntfy_url": _shown("NTFY_URL", "ntfy_url"),
         "ntfy_topic": _shown("NTFY_TOPIC", "ntfy_topic"),
         "ntfy_token_set": bool(config.ntfy_token()),
@@ -413,13 +411,11 @@ def save_settings(server: "Server", body: dict[str, Any]) -> dict[str, Any]:
         "url",
         "refresh_seconds",
         "allow_private_mail",
-        "prompt_public_url",
         "ntfy_url",
         "ntfy_topic",
         "ntfy_token",
     )
     url = _url(_text(body, "url", 300), local_http=True)
-    prompt = _url(_text(body, "prompt_public_url", 300), local_http=False)
     ntfy_url = _text(body, "ntfy_url", 300).rstrip("/")
     if ntfy_url:
         parsed = urllib.parse.urlsplit(ntfy_url)
@@ -437,7 +433,6 @@ def save_settings(server: "Server", body: dict[str, Any]) -> dict[str, Any]:
         "url": ("FDB_DASHBOARD_URL", url),
         "refresh_seconds": ("FDB_DASHBOARD_REFRESH_SECONDS", refresh),
         "allow_private_mail": ("FDB_DASHBOARD_ALLOW_PRIVATE_MAIL", private),
-        "prompt_public_url": ("PROMPT_PUBLIC_URL", prompt),
         "ntfy_url": ("NTFY_URL", ntfy_url),
         "ntfy_topic": ("NTFY_TOPIC", topic),
         "ntfy_token": ("NTFY_TOKEN", token),
@@ -462,10 +457,6 @@ def save_settings(server: "Server", body: dict[str, Any]) -> dict[str, Any]:
                     stored[key] = value
                 continue
             stored[key] = value
-        if prompt and not config.env_text("PROMPT_TOKEN") and not stored.get("prompt_token"):
-            stored["prompt_token"] = secrets.token_urlsafe(32)
-        if not prompt and not config.env_text("PROMPT_PUBLIC_URL"):
-            stored.pop("prompt_token", None)
         config.write(config.INSTANCE, {**instance, "settings": stored})
     return settings()
 

@@ -34,8 +34,6 @@ from . import config, core, mailbox, summary
 
 CLI = config.cli_name()
 CLOSED = {"done", "no_record"}
-DISMISS = "Dismiss this reminder"
-VIEW_EMAIL = "View original email: "
 
 
 def clean(value: object) -> str:
@@ -307,8 +305,6 @@ class _Digest:
         active_keys: set[str] | None,
         structured: list[dict[str, Any]] | None,
     ) -> None:
-        from . import actions as confirmations
-
         self.state = state
         self.data = data
         self.profile = person.need_profile(state)
@@ -316,8 +312,6 @@ class _Digest:
         self.brokers = state.get("brokers", {})
         self.skipped = set(state.get("skip", ()))
         self.dismissed = set(data.get("dismissed", [])) | set(state.get("digest_dismissed", []))
-        self.confirmations = confirmations
-        self.links = confirmations.enabled()
         self.active_keys = active_keys
         self.structured = structured
         self.actions: list[tuple[str, str, list[str]]] = []
@@ -328,23 +322,15 @@ class _Digest:
             from . import schedule
 
             scheduled = scheduled or bool(schedule.load().get("auto_send"))
-        except (OSError, ValueError, json.JSONDecodeError):
+        except (OSError, ValueError):
             pass
         self.automatic = scheduled
         self.pending: list[dict[str, Any]] = []
 
-    def submit_link(self, key: str, ref: str, command: str | None = None) -> str:
-        if self.links:
-            return "I submitted the form: " + self.confirmations.link(
-                self.state, "submit", key, ref
-            )
+    def submit_link(self, command: str | None = None) -> str:
         return f"After submitting: {CLI} {command}" if command else ""
 
-    def dismiss_link(
-        self, key: str, ref: str, label: str = DISMISS, command: str = "To dismiss this reminder"
-    ) -> str:
-        if self.links:
-            return f"{label}: " + self.confirmations.link(self.state, "dismiss", key, ref)
+    def dismiss_link(self, key: str, command: str = "To dismiss this reminder") -> str:
         return f"{command}: {CLI} digest-done {key}"
 
     def active(self, request: dict[str, Any]) -> bool:
@@ -357,6 +343,11 @@ class _Digest:
     def label(self, request: dict[str, Any]) -> str:
         name = clean(self.brokers.get(request["broker"], {}).get("name") or request["broker"])
         return f"{name} [{request['ref']}]"
+
+    def fingerprint(self, ref: str) -> str:
+        from . import actions
+
+        return actions.fingerprint(self.requests.get(ref))
 
     def add(
         self,
@@ -384,7 +375,7 @@ class _Digest:
                     "form": form,
                     "can_submit": can_submit,
                     "dismissed": hidden,
-                    "fingerprint": self.confirmations.fingerprint(self.requests.get(ref)),
+                    "fingerprint": self.fingerprint(ref),
                 }
             )
         if hidden:
@@ -407,8 +398,8 @@ class _Digest:
                     if request.get("bounced_to")
                     else "This broker requires its own form.",
                     url or "No form address is recorded. Check the broker's privacy page.",
-                    self.submit_link(form_key, ref, f"sent {ref}"),
-                    self.dismiss_link(form_key, ref),
+                    self.submit_link(f"sent {ref}"),
+                    self.dismiss_link(form_key),
                 ],
                 ref,
                 "form",
@@ -438,7 +429,6 @@ class _Digest:
         return safe_url(item.get("form")) or safe_url(formcheck.request_form(self.state, request))
 
     def reply_details(self, key: str, item: Any, request: Any) -> list[str]:
-        ref = item.get("ref")
         kind = item.get("kind")
         action = REPLY_ACTIONS.get(
             kind, "Review this email; the tool could not determine whether it needs action."
@@ -447,18 +437,11 @@ class _Digest:
         wants_form = bool(request) and kind == "use_form"
         if wants_form:
             details.append(self.reply_form(item, request))
-        if self.links:
-            details.append(VIEW_EMAIL + self.confirmations.link(self.state, "view", key, ref or ""))
-        else:
-            details.append(mail_link(self.profile, item.get("message_id"), item.get("subject", "")))
-        if self.links and wants_form:
-            details.append(self.submit_link(key, ref))
+        details.append(mail_link(self.profile, item.get("message_id"), item.get("subject", "")))
         details.append(
             self.dismiss_link(
                 key,
-                ref,
-                "Mark as handled" if kind == "click_link" else DISMISS,
-                "When handled",
+                "When handled" if kind == "click_link" else "To dismiss this reminder",
             )
         )
         return details
@@ -513,7 +496,7 @@ class _Digest:
                 [
                     ATTENTION[request["state"]],
                     url,
-                    self.dismiss_link(key, ref),
+                    self.dismiss_link(key),
                 ],
                 ref,
                 request["state"],
@@ -537,7 +520,7 @@ class _Digest:
                     f"You can complain to {complaint['regulator']}. {clean(complaint['how'])}"
                     if complaint["regulator"]
                     else clean(complaint["how"]),
-                    self.dismiss_link(key, ref),
+                    self.dismiss_link(key),
                 ],
                 ref,
                 "complaint",
@@ -611,8 +594,6 @@ class _Digest:
 
     def add_footer(self, lines: list[str]) -> None:
         body = "\n".join(lines)
-        if self.links:
-            lines.append("Action links open a confirmation page and expire after 30 days.")
         if CLI in body:
             lines.append("Run commands in the dashboard environment.")
         lines.append(f"Dedicated mailbox: {self.profile['email']}")
@@ -730,19 +711,6 @@ def _heading(title: str) -> str:
     )
 
 
-def _button(label: str, url: str) -> str:
-    style = (
-        "display:inline-block;margin:0 6px 6px 0;padding:8px 12px;"
-        "border-radius:6px;font-size:13px;line-height:1.3;"
-        "font-weight:600;text-decoration:none;"
-    )
-    if label != DISMISS:
-        style += "background:#1d4ed8;border:1px solid #1d4ed8;color:#ffffff;"
-    else:
-        style += "background:#ffffff;border:1px solid #d1d5db;color:#374151;"
-    return f'<a href="{html.escape(url, quote=True)}" style="{style}">{html.escape(label)}</a>'
-
-
 def _url_line(url: str) -> str:
     parsed = urllib.parse.urlsplit(url)
     if parsed.netloc in ("mail.google.com", "accounts.google.com"):
@@ -763,9 +731,6 @@ def _block(style: str, content: str) -> str:
 
 def _detail(detail: str) -> str:
     esc = html.escape
-    if detail.startswith(VIEW_EMAIL):
-        url = detail.removeprefix(VIEW_EMAIL)
-        return _block("margin:0 0 8px;", _anchor(url, "View original email"))
     if re.fullmatch(r"https?://\S+", detail):
         return _url_line(detail)
     if detail.startswith(("From: ", "Subject: ")):
@@ -781,22 +746,7 @@ def _detail(detail: str) -> str:
 
 def _card(title: str, details: list[str]) -> str:
     card = [_heading(title)]
-    buttons: list[str] = []
-    for detail in details:
-        action = re.fullmatch(
-            r"(I submitted the form|Dismiss this reminder|Mark as handled): (https?://\S+)",
-            detail,
-        )
-        if action:
-            buttons.append(_button(action[1], action[2]))
-        else:
-            card.append(_detail(detail))
-    if buttons:
-        card.append(
-            _block(
-                "margin-top:14px;padding-top:12px;border-top:1px solid #f0f0f0;", "".join(buttons)
-            )
-        )
+    card.extend(_detail(detail) for detail in details)
     return (
         '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
         'style="width:100%;border-collapse:separate;margin:0 0 12px;">'

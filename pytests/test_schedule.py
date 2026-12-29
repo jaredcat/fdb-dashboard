@@ -155,7 +155,6 @@ class AdminSchedule(Managed):
                 "url": "https://dashboard.example.com",
                 "refresh_seconds": 600,
                 "allow_private_mail": True,
-                "prompt_public_url": "https://prompt.example.com",
                 "ntfy_url": "https://ntfy.example.com",
                 "ntfy_topic": "fdb",
                 "ntfy_token": "secret-token",
@@ -165,11 +164,8 @@ class AdminSchedule(Managed):
         self.assertEqual(saved_settings["url"]["value"], "https://dashboard.example.com")
         self.assertEqual(saved_settings["refresh_seconds"]["value"], 600)
         self.assertTrue(saved_settings["allow_private_mail"]["value"])
-        self.assertTrue(saved_settings["prompt_ready"])
-        self.assertTrue(saved_settings["prompt_public_url"]["managed"])
         self.assertTrue(saved_settings["ntfy_token_set"])
         self.assertNotIn("secret-token", json.dumps(saved_settings))
-        self.assertNotIn("prompt_token", json.dumps(saved_settings))
         self.assertEqual(config.public_url(), "https://dashboard.example.com")
         self.assertEqual(config.refresh_seconds(), 600)
 
@@ -183,7 +179,6 @@ class AdminSchedule(Managed):
                 "url": "https://other.example.com",
                 "refresh_seconds": 600,
                 "allow_private_mail": True,
-                "prompt_public_url": "https://prompt.example.com",
                 "ntfy_url": "https://ntfy.example.com",
                 "ntfy_topic": "fdb",
                 "ntfy_token": "",
@@ -194,25 +189,7 @@ class AdminSchedule(Managed):
 
         self.assertEqual(self.request(SETTINGS, cookie="")[0], 401)
         self.assertTrue(admin.settings()["ntfy_token_set"])
-        os.environ.pop("PROMPT_TOKEN", None)
-        os.environ.pop("PROMPT_PUBLIC_URL", None)
         os.environ.pop("FDB_DASHBOARD_URL", None)
-        generated = self.request(
-            SETTINGS,
-            {
-                "url": "https://dashboard.example.com",
-                "refresh_seconds": 600,
-                "allow_private_mail": True,
-                "prompt_public_url": "https://prompt.example.com",
-                "ntfy_url": "https://ntfy.example.com",
-                "ntfy_topic": "fdb",
-                "ntfy_token": "",
-            },
-            cookie,
-        )[1]
-        self.assertTrue(generated["prompt_ready"])
-        self.assertTrue(self.saved("instance.json")["settings"]["prompt_token"])
-        self.assertNotIn("prompt_token", json.dumps(generated))
 
 
 class LiveUrl(Managed):
@@ -224,7 +201,6 @@ class LiveUrl(Managed):
                 "url": "https://dashboard.example.com",
                 "refresh_seconds": 1800,
                 "allow_private_mail": False,
-                "prompt_public_url": "https://prompt.example.com",
                 "ntfy_url": "",
                 "ntfy_topic": "",
                 "ntfy_token": "",

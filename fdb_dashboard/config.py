@@ -189,14 +189,6 @@ def public_url() -> str:
     return setting("FDB_DASHBOARD_URL", "url").rstrip("/")
 
 
-def prompt_token() -> str:
-    return setting("PROMPT_TOKEN", "prompt_token")
-
-
-def prompt_url() -> str:
-    return setting("PROMPT_PUBLIC_URL", "prompt_public_url").rstrip("/")
-
-
 def ntfy_url() -> str:
     return setting("NTFY_URL", "ntfy_url").rstrip("/")
 

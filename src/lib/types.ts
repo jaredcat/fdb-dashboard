@@ -252,8 +252,6 @@ export interface InstanceSettings {
   url: ManagedValue<string>;
   refresh_seconds: ManagedValue<number>;
   allow_private_mail: ManagedValue<boolean>;
-  prompt_public_url: ManagedValue<string>;
-  prompt_ready: boolean;
   ntfy_url: ManagedValue<string>;
   ntfy_topic: ManagedValue<string>;
   ntfy_token_set: boolean;

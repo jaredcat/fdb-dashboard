@@ -1,14 +1,10 @@
 """End-to-end checks of the HTTP API against made-up data."""
 
-import base64
-import hashlib
-import hmac
 import http.client
 import json
 import os
 import tempfile
 import threading
-import time
 import unittest
 from importlib.metadata import version
 from pathlib import Path
@@ -17,9 +13,7 @@ from unittest import mock
 
 from fuck_data_brokers import storage
 
-from fdb_dashboard import actions, core, demo, digest, server
-
-PUBLIC = "https://prompt.example.com"
+from fdb_dashboard import core, demo, digest, server
 
 
 class Base(unittest.TestCase):
@@ -45,8 +39,6 @@ class Base(unittest.TestCase):
                 "FDB_DASHBOARD_PEOPLE": json.dumps(self.people),
                 "FDB_DASHBOARD_STATIC": str(static),
                 "FDB_HOME": self.people["john"]["home"],
-                "PROMPT_TOKEN": "test-prompt-token",
-                "PROMPT_PUBLIC_URL": PUBLIC,
             },
         )
         env.start()
@@ -184,6 +176,12 @@ class Api(Base):
         self.assertEqual(status, 200)
         self.assertIn("confirm", email["email_text"])
         self.assertEqual(self.request("/api/people/john/refresh", {}, admin)[0], 200)
+        stale, body, _ = self.request(
+            "/api/people/john/action",
+            {"action": "dismiss", "key": "bounced-req-00000009", "fingerprint": "stale"},
+            admin,
+        )
+        self.assertEqual(stale, 410, body)
 
     def test_commands(self) -> None:
         admin = self.login()
@@ -218,49 +216,6 @@ class Api(Base):
         self.assertEqual(
             self.request("/api/people/john/action", {"pad": long_reply}, admin)[0], 400
         )
-
-    def test_signed_link(self) -> None:
-        admin = self.login()
-        item = {"action": "dismiss", "key": "bounced-req-00000009"}
-        view: dict[str, Any] = self.request("/api/people/john", cookie=admin)[1]
-        self.assertIn(item["key"], [i["key"] for i in view["actions"]])
-        with core.person():
-            token = actions.link(storage.load(), "dismiss", item["key"], "req-00000009").split("/")[
-                -1
-            ]
-            self.assertEqual(actions.process(token, False)["title"], "Dismiss this reminder?")
-        status, body, _ = self.request(
-            "/api/people/john/action", {**item, "fingerprint": "stale"}, admin
-        )
-        self.assertEqual(status, 410, body)
-        with core.person():
-            self.assertEqual(actions.process(token, True)["title"], "Reminder dismissed")
-
-    def test_existing_link_format(self) -> None:
-        """Links already sent by the previous dashboard keep working until they expire."""
-        with core.person():
-            request = storage.load()["requests"]["req-00000009"]
-        parts: list[object] = [request["state"], request.get("reminded"), []]
-        payload = {
-            "action": "dismiss",
-            "key": "bounced-req-00000009",
-            "ref": "req-00000009",
-            "fingerprint": hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:20],
-            "expires": int(time.time()) + 3600,
-        }
-        body = (
-            base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode())
-            .decode()
-            .rstrip("=")
-        )
-        secret = os.environ["PROMPT_TOKEN"].encode()
-        signature = hmac.new(
-            secret, f"data-brokers-link\0{body}".encode(), hashlib.sha256
-        ).hexdigest()
-        with core.person():
-            self.assertEqual(
-                actions.process(f"{body}.{signature}", True)["title"], "Reminder dismissed"
-            )
 
 
 class Other(Base):

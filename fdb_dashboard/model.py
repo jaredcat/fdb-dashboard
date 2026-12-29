@@ -383,8 +383,7 @@ def apply(body: dict[str, Any], actor: str) -> dict[str, Any]:
                 "fingerprint": body.get("fingerprint", ""),
                 "actor": actor,
                 "handled": action == "handled",
-            },
-            True,
+            }
         )
         return {"message": result["title"] + "."}
 

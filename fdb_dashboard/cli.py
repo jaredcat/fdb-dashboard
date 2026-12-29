@@ -11,7 +11,7 @@ from pathlib import Path
 
 from fuck_data_brokers import errors, inbound, storage
 
-from . import actions, config, core, demo, digest, model, server
+from . import config, core, demo, digest, model, server
 
 
 def parser() -> argparse.ArgumentParser:
@@ -40,7 +40,6 @@ def parser() -> argparse.ArgumentParser:
             p.add_argument("keys", nargs="+")
         if name == "scheduled-digest":
             p.add_argument("--current", action="store_true", help=argparse.SUPPRESS)
-    sub.add_parser("serve-actions", help="internal signed-link service")
     init = sub.add_parser("init-data", help="create a private data directory")
     init.add_argument("path")
     return top
@@ -177,7 +176,6 @@ def run(args: argparse.Namespace) -> int:
         "serve": lambda: server.serve(args.host, args.port),
         "demo": lambda: serve_demo(args.host, args.port),
         "hash-password": hash_password,
-        "serve-actions": actions.serve,
         "init-data": lambda: init_data(args.path),
         "digest": lambda: for_each(homes(args, several=True), lambda: digest.run(send=args.send)),
         "refresh": lambda: for_each(

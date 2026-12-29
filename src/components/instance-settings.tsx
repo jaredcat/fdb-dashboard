@@ -16,7 +16,6 @@ export function InstanceForm({
   const [privateMail, setPrivateMail] = useState(
     settings.allow_private_mail.value,
   );
-  const [prompt, setPrompt] = useState(settings.prompt_public_url.value);
   const [ntfyUrl, setNtfyUrl] = useState(settings.ntfy_url.value);
   const [ntfyTopic, setNtfyTopic] = useState(settings.ntfy_topic.value);
   const [ntfyToken, setNtfyToken] = useState("");
@@ -32,7 +31,6 @@ export function InstanceForm({
         url: url.trim(),
         refresh_seconds: Number(refresh),
         allow_private_mail: privateMail,
-        prompt_public_url: prompt.trim(),
         ntfy_url: ntfyUrl.trim(),
         ntfy_topic: ntfyTopic.trim(),
         ntfy_token: ntfyToken.trim(),
@@ -117,26 +115,6 @@ export function InstanceForm({
                 ? "Set by the server environment."
                 : "Leave this off unless SMTP or IMAP runs on your own network."}
             </span>
-          </label>
-          <label className="field">
-            <span>Digest confirmation address</span>
-            <input
-              name="instance-prompt"
-              autoComplete="off"
-              spellCheck={false}
-              placeholder="https://prompt.example.com"
-              value={prompt}
-              disabled={settings.prompt_public_url.managed}
-              onChange={(event) => {
-                setPrompt(event.target.value);
-              }}
-            />
-            <small className="muted">
-              {settings.prompt_public_url.managed
-                ? "Set by the server environment."
-                : "Adds confirm and dismiss links to the digest. The prompt service and serve-actions still have to be running."}
-              {settings.prompt_ready ? " Confirmation links are ready." : ""}
-            </small>
           </label>
           <div className="profile-grid">
             <label className="field">
