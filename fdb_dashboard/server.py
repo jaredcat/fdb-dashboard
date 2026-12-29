@@ -39,6 +39,7 @@ from . import (
     writes,
 )
 from .core import Unavailable
+from .oidc import Identity, Provider, SignInError
 
 SESSION_SECONDS = 7 * 86400
 # Room for a reply of writes.REPLY_LIMIT characters, encoded as JSON.
@@ -79,7 +80,7 @@ class Auth:
     header: str
     groups_header: str
     trusted: list[ipaddress.IPv4Network | ipaddress.IPv6Network]
-    oidc: oidc.Provider
+    oidc: Provider
     id_tokens: dict[str, tuple[str, float]]
     token_lock: threading.Lock
 
@@ -175,7 +176,7 @@ class Auth:
     def _sign(self, body: str) -> str:
         return hmac.new(self.key, body.encode(), hashlib.sha256).hexdigest()
 
-    def cookie(self, user: str | None, identity: oidc.Identity | None = None) -> str:
+    def cookie(self, user: str | None, identity: Identity | None = None) -> str:
         value = ""
         age = 0
         if user:
@@ -721,7 +722,7 @@ class Handler(BaseHTTPRequestHandler):
         session = auth.cookie(identity.user, identity)
         return self.redirect(identity.back, session, provider.flow_cookie())
 
-    def sign_in_failed(self, back: str, error: oidc.SignInError, *cookies: str) -> None:
+    def sign_in_failed(self, back: str, error: SignInError, *cookies: str) -> None:
         print(f"OIDC sign-in failed: {error}", flush=True)
         joiner = "&" if "?" in back else "?"
         self.redirect(f"{back}{joiner}auth_error={error.code}", *cookies)

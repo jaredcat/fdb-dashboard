@@ -13,6 +13,9 @@ from test_dashboard import Base
 
 from fdb_dashboard import actions, core, digest, mailbox, model, writes
 
+ImapList = list[bytes]
+ImapFetch = list[object]
+
 RAW = (
     b"From: privacy@broker4.example.com\r\n"
     b"To: john@example.com\r\n"
@@ -39,17 +42,17 @@ class FakeImap:
         if (user, password) != ("john@example.com", "app-password"):
             raise AssertionError("Unexpected IMAP login.")
 
-    def list(self) -> tuple[str, list[bytes]]:
+    def list(self) -> tuple[str, ImapList]:
         return "OK", []
 
-    def select(self, folder: str, readonly: bool = False) -> tuple[str, list[bytes]]:
+    def select(self, folder: str, readonly: bool = False) -> tuple[str, ImapList]:
         self.selected.append((folder, readonly))
         return "OK", [b"1"]
 
-    def search(self, *_: str) -> tuple[str, list[bytes]]:
+    def search(self, *_: str) -> tuple[str, ImapList]:
         return "OK", [b"1"]
 
-    def fetch(self, _numbers: bytes, what: str) -> tuple[str, list[object]]:
+    def fetch(self, _numbers: bytes, what: str) -> tuple[str, ImapFetch]:
         self.fetches.append(what)
         date = time.strftime("%d-%b-%Y %H:%M:%S +0000", time.gmtime(self.stamp))
         if "HEADER" in what:

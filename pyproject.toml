@@ -74,6 +74,7 @@ ignore = ["E501"]
 [tool.basedpyright]
 include = ["fdb_dashboard", "pytests"]
 typeCheckingMode = "strict"
+pythonVersion = "3.11"
 venvPath = "."
 venv = ".venv"
 
