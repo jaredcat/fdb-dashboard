@@ -13,7 +13,7 @@ from typing import Any, cast
 
 from fuck_data_brokers import clock, records, regions, storage, tracker
 
-from . import core
+from . import core, i18n
 from .core import Unavailable
 
 
@@ -164,17 +164,17 @@ def _load_email(profile: dict[str, Any], item: dict[str, Any]) -> tuple[EmailMes
     try:
         box = digest.connect(profile)
         if (box.address or "").lower() != profile["email"].lower():
-            raise Unavailable("The dedicated mailbox is not connected.", 503)
+            raise Unavailable("action.mailbox_missing", 503)
         on_gmail = isinstance(box, gmail.Gmail)
         message = _find_email(box, item)
     except Unavailable:
         raise
     except Exception as error:  # noqa: BLE001 - keep mailbox errors private
         print(f"Reading original email failed: {type(error).__name__}", flush=True)
-        raise Unavailable("Could not read the dedicated mailbox. Try again later.", 503) from None
+        raise Unavailable("action.mailbox_read", 503) from None
 
     if message is None:
-        raise Unavailable("This email could not be found in the dedicated mailbox.", 404)
+        raise Unavailable("action.email_missing", 404)
     return message, on_gmail
 
 
@@ -212,7 +212,7 @@ def view_email(payload: dict[str, Any]) -> dict[str, Any]:
         profile = person.need_profile(state)
         item = digest.load().get("messages", {}).get(key, {})
         if not key.startswith("mail-") or not item or item.get("ignore"):
-            raise Unavailable("This email is no longer available.")
+            raise Unavailable("action.email_gone")
         if demo.active():
             return demo.email_view(profile, item)
 
@@ -224,18 +224,20 @@ def view_email(payload: dict[str, Any]) -> dict[str, Any]:
             if part.get_filename()
         ]
         details: list[list[str]] = [
-            ["From", digest.clean(message["From"] or item.get("sender"))],
-            ["To", profile["email"]],
+            [i18n.t("action.from"), digest.clean(message["From"] or item.get("sender"))],
+            [i18n.t("action.to"), profile["email"]],
         ]
         if message["Date"]:
-            details.append(["Date", digest.clean(message["Date"])])
+            details.append([i18n.t("action.date"), digest.clean(message["Date"])])
         if attachments:
-            details.append(["Attachments", ", ".join(attachments)])
+            details.append([i18n.t("action.attachments"), ", ".join(attachments)])
         return {
             "view": True,
-            "title": digest.clean(message["Subject"] or item.get("subject") or "(no subject)"),
+            "title": digest.clean(
+                message["Subject"] or item.get("subject") or i18n.t("action.no_subject")
+            ),
             "details": details,
-            "email_text": text or "(This email has no text content.)",
+            "email_text": text or i18n.t("action.no_text"),
             "extra_links": extra_links,
             "gmail_link": digest.mail_link(profile, item.get("message_id"), item.get("subject", ""))
             if on_gmail
@@ -265,15 +267,13 @@ def _check_action(payload: dict[str, Any], state: dict[str, Any], data: dict[str
     active: set[str] = set()
     digest.build(state, data, active_keys=active)
     if key not in active:
-        raise Unavailable("This item has already been handled or is no longer waiting for action.")
+        raise Unavailable("action.already")
     if ref and (
         not request
         or fingerprint(request) != payload["fingerprint"]
         or not regions.allowed(state, request)
     ):
-        raise Unavailable(
-            "This request has changed since the dashboard was loaded. Refresh and try again."
-        )
+        raise Unavailable("action.changed")
     return request
 
 
@@ -285,7 +285,7 @@ def _check_submit(payload: dict[str, Any], data: dict[str, Any], request: Any) -
     """Whether the request is waiting for a form; raises if it cannot be submitted."""
     key = payload["key"]
     if not request:
-        raise Unavailable("This request no longer exists.")
+        raise Unavailable("action.missing_request")
     waiting = records.form_waiting(request)
     item = _mail_item(data, key)
     redirected = (
@@ -294,7 +294,7 @@ def _check_submit(payload: dict[str, Any], data: dict[str, Any], request: Any) -
         and item.get("ref") == payload["ref"]
     )
     if not waiting and not redirected:
-        raise Unavailable("This request is no longer waiting for a form.")
+        raise Unavailable("action.form_gone")
     return waiting
 
 
@@ -353,8 +353,8 @@ def process_payload(payload: dict[str, Any]) -> dict[str, Any]:
         if action == "submit":
             waiting = _check_submit(payload, data, request)
             _record_submit(payload, state, request, waiting)
-            return {"title": "Form recorded as submitted"}
+            return {"title": i18n.t("action.submitted")}
         if action != "dismiss":
-            raise Unavailable("This action is invalid.")
+            raise Unavailable("action.invalid_action")
         _record_dismiss(payload, state, data)
-        return {"title": "Reminder dismissed"}
+        return {"title": i18n.t("action.dismissed")}

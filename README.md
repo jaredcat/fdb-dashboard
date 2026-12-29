@@ -284,6 +284,12 @@ fdb-dashboard scheduled-digest
 
 Without `--person`, `digest` and `refresh` process every configured person. While `serve` is running, the dashboard can run each person's weekly FDB job and digest from the times saved in **Settings** or **Admin**. Keep using cron only if you leave those in-app schedules off; do not run both, or the jobs will run twice. The digest email contains counts, recent changes, errors, and a link to the dashboard. `scheduled-digest` reads the mailbox first and then sends the digest; it sends nothing to brokers.
 
+## Languages
+
+The dashboard ships in English. To add another language, copy `fdb_dashboard/locales/en.json` to a new file such as `fr.json` in the same folder, translate the values, add a `language.fr` label, rebuild the web app, and restart. Keep the keys and `{placeholders}` unchanged. Plural forms use CLDR suffixes such as `key.one` and `key.other`. The language picker lists every catalog in that folder.
+
+The browser remembers the choice on this device. Opening a person's dashboard uses that person's saved language when one exists. Saving a language on their page also applies it to the weekly digest and to their notifications. Administrator operator alerts, CLI help, and server logs stay in English.
+
 ## Compatibility
 
 The dashboard reads and writes the data files used by f-ck_data_brokers. It shares the same file lock with that tool, so both can use the same data directory. It uses the pinned version of the upstream package listed in `pyproject.toml`.

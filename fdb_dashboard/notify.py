@@ -10,7 +10,7 @@ from typing import Any, cast
 
 from fuck_data_brokers import storage
 
-from . import config, core, demo, digest
+from . import config, core, demo, digest, i18n
 from .core import Unavailable
 
 FILE = "notify.json"
@@ -90,7 +90,7 @@ def check_events(body: dict[str, Any], names: tuple[str, ...]) -> dict[str, bool
 
 def _transport(value: object) -> str:
     if not isinstance(value, str) or value not in TRANSPORTS:
-        raise Unavailable("Choose ntfy, Gotify, a webhook, or leave notifications off.", 400)
+        raise Unavailable("notify.transport", 400)
     return value
 
 
@@ -106,9 +106,9 @@ def check_url(value: str, *, webhook: bool) -> str:
         return ""
     parsed = urllib.parse.urlsplit(value)
     if parsed.scheme not in ("https", "http") or not parsed.netloc or parsed.username:
-        raise Unavailable("Enter an http or https address.", 400)
+        raise Unavailable("notify.url", 400)
     if not webhook and (parsed.path not in ("", "/") or parsed.query or parsed.fragment):
-        raise Unavailable("Enter the server address with no path.", 400)
+        raise Unavailable("notify.url_path", 400)
     return value.rstrip("/") if not webhook else value
 
 
@@ -124,11 +124,11 @@ def save_settings(body: dict[str, Any]) -> dict[str, Any]:
     token = _text(body, "token", 500)
     events = check_events(body, PERSON_EVENTS)
     if transport == "ntfy" and (not url or not topic):
-        raise Unavailable("Enter the ntfy server and topic.", 400)
+        raise Unavailable("notify.ntfy", 400)
     if transport == "gotify" and not url:
-        raise Unavailable("Enter the Gotify server address.", 400)
+        raise Unavailable("notify.gotify", 400)
     if transport == "webhook" and not url:
-        raise Unavailable("Enter the webhook address.", 400)
+        raise Unavailable("notify.webhook", 400)
     if not transport:
         url, topic, token = "", "", ""
     current.update(transport=transport, url=url, topic=topic, events=events)
@@ -266,8 +266,8 @@ def mailbox_failed(message: str) -> None:
     slug = config.slug_for_current_home() or ""
     notify_person(
         "mailbox_expired",
-        "Mailbox needs attention",
-        message,
+        i18n.t("notify.mailbox_alert"),
+        i18n.display(message),
         slug=slug,
         priority="high",
     )
@@ -303,8 +303,8 @@ def after_scan(state: dict[str, Any], data: dict[str, Any]) -> None:
         kind = str(item.get("kind") or "")
         notify_person(
             "actionable_reply",
-            str(item.get("title") or "Action needed"),
-            str(item.get("description") or "A request needs your attention."),
+            str(item.get("title") or i18n.t("notify.action_needed")),
+            str(item.get("description") or i18n.t("notify.action_help")),
             slug=slug,
             priority="high" if kind == "click_link" else "default",
         )
@@ -312,12 +312,14 @@ def after_scan(state: dict[str, Any], data: dict[str, Any]) -> None:
 
 def job_failed(message: str) -> None:
     slug = config.slug_for_current_home() or ""
-    notify_person("job_failed", "Scheduled job failed", message, slug=slug, priority="high")
+    notify_person(
+        "job_failed", i18n.t("notify.job_failed"), i18n.display(message), slug=slug, priority="high"
+    )
 
 
 def run_summary(message: str) -> None:
     slug = config.slug_for_current_home() or ""
-    notify_person("run_summary", "Weekly run finished", message, slug=slug)
+    notify_person("run_summary", i18n.t("notify.run_finished"), message, slug=slug)
 
 
 def loop_failed(name: str) -> None:

@@ -2,7 +2,8 @@ import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 
 import { api, ApiError } from "../lib/api";
-import { authErrors } from "../lib/search";
+import { formatDate, locale, setLocale, t, useLocale } from "../lib/i18n";
+import { authErrorText } from "../lib/search";
 import { isSetupOpen, rememberSetup } from "../lib/setup";
 import type {
   Action,
@@ -20,6 +21,7 @@ import { Admin } from "./admin";
 import { Brokers } from "./brokers";
 import { CheckFormButton, FormHelp } from "./form-help";
 import { Bootstrap } from "./join";
+import { LanguageSelect } from "./language-select";
 import { MailboxSettings, MailResultNotice } from "./mailbox";
 import { Modal } from "./modal";
 import { Outbox } from "./outbox";
@@ -49,7 +51,7 @@ function LocalDate({
   } else if (calendar !== undefined && Number.isNaN(parsed.getTime())) {
     text = calendar;
   } else {
-    text = parsed.toLocaleString(undefined, {
+    text = formatDate(parsed, {
       year: "numeric",
       month: "short",
       day: "numeric",
@@ -120,7 +122,7 @@ export function App({
       <main className="center">
         {error ? (
           <div className="panel">
-            <h1>FDB Dashboard</h1>
+            <h1>{t("app.title")}</h1>
             <p className="error">{error}</p>
             <button
               type="button"
@@ -128,11 +130,11 @@ export function App({
                 void load();
               }}
             >
-              Try again
+              {t("app.try_again")}
             </button>
           </div>
         ) : (
-          <p role="status">Loading dashboard…</p>
+          <p role="status">{t("app.loading")}</p>
         )}
       </main>
     );
@@ -175,12 +177,12 @@ export function App({
       <header className="topbar">
         <div className="topbar-inner">
           <Link className="brand" to="/" search={{}}>
-            FDB Dashboard
+            {t("app.title")}
           </Link>
           <div className="account">
             {session.people.length > 1 && (
               <label className="person-select">
-                <span>Person</span>
+                <span>{t("app.person")}</span>
                 <select
                   value={person?.slug ?? ""}
                   onChange={(event) => {
@@ -193,7 +195,9 @@ export function App({
                     }
                   }}
                 >
-                  {!person && <option value="">Choose a person</option>}
+                  {!person && (
+                    <option value="">{t("app.choose_person")}</option>
+                  )}
                   {session.people.map((p) => (
                     <option key={p.slug} value={p.slug}>
                       {p.name}
@@ -204,9 +208,13 @@ export function App({
             )}
             {session.admin && (
               <Link className="button quiet" to="/admin" search={{}}>
-                Admin
+                {t("app.admin")}
               </Link>
             )}
+            <LanguageSelect
+              person={person?.slug}
+              saved={person ? undefined : load}
+            />
             <ThemeToggle />
             <span className="username">{session.user}</span>
             {session.mode !== "proxy" && (
@@ -217,17 +225,13 @@ export function App({
                   void logout();
                 }}
               >
-                Sign out
+                {t("app.sign_out")}
               </button>
             )}
           </div>
         </div>
       </header>
-      {session.demo && (
-        <div className="demo">
-          Demo mode — all people and requests are fictional.
-        </div>
-      )}
+      {session.demo && <div className="demo">{t("app.demo")}</div>}
       {error && (
         <div className="container error" role="alert">
           {error}
@@ -264,12 +268,8 @@ function Unavailable({
   return (
     <main className="container">
       <MailResultNotice />
-      <h1>{slug ? "Dashboard not available" : "Choose a person"}</h1>
-      {slug && (
-        <p className="muted">
-          This page does not exist or you do not have access to it.
-        </p>
-      )}
+      <h1>{t(slug ? "app.unavailable_title" : "app.choose_person")}</h1>
+      {slug && <p className="muted">{t("app.unavailable")}</p>}
       {people.length > 0 ? (
         <ul className="people-list">
           {people.map((p) => (
@@ -281,7 +281,7 @@ function Unavailable({
           ))}
         </ul>
       ) : (
-        <p>No dashboards are assigned to your account.</p>
+        <p>{t("app.no_dashboards")}</p>
       )}
     </main>
   );
@@ -294,14 +294,18 @@ function SignIn({
   if (session.mode === "proxy")
     return (
       <main className="center">
+        <div className="corner">
+          <LanguageSelect />
+          <ThemeToggle />
+        </div>
         <div className="panel">
-          <h1>Sign-in required</h1>
-          <p>Open this dashboard through your organization's sign-in page.</p>
+          <h1>{t("auth.required")}</h1>
+          <p>{t("auth.proxy")}</p>
         </div>
       </main>
     );
   if (session.mode === "oidc")
-    return <ProviderLogin name={session.provider ?? "single sign-on"} />;
+    return <ProviderLogin name={session.provider ?? t("app.sso")} />;
   if (session.bootstrap) return <Bootstrap done={done} />;
   return <Login done={done} />;
 }
@@ -316,21 +320,22 @@ function ProviderLogin({ name }: Readonly<{ name: string }>) {
   return (
     <main className="center">
       <div className="corner">
+        <LanguageSelect />
         <ThemeToggle />
       </div>
       <div className="panel login">
-        <h1>FDB Dashboard</h1>
-        <p className="muted">Sign in to track your data broker requests.</p>
+        <h1>{t("app.title")}</h1>
+        <p className="muted">{t("auth.intro")}</p>
         {error && (
           <p className="error" role="alert">
-            {authErrors[error]}
+            {authErrorText(error)}
           </p>
         )}
         <a
           className="button primary"
           href={`/api/oidc/login?next=${encodeURIComponent(next)}`}
         >
-          Sign in with {name}
+          {t("auth.with_provider", { name })}
         </a>
       </div>
     </main>
@@ -358,6 +363,7 @@ function Login({ done }: Readonly<{ done: () => Promise<void> }>) {
   return (
     <main className="center">
       <div className="corner">
+        <LanguageSelect />
         <ThemeToggle />
       </div>
       <form
@@ -366,10 +372,10 @@ function Login({ done }: Readonly<{ done: () => Promise<void> }>) {
           void submit(event);
         }}
       >
-        <h1>FDB Dashboard</h1>
-        <p className="muted">Sign in to track your data broker requests.</p>
+        <h1>{t("app.title")}</h1>
+        <p className="muted">{t("auth.intro")}</p>
         <label>
-          <span>Username</span>
+          <span>{t("auth.username")}</span>
           <input
             autoComplete="username"
             value={username}
@@ -380,7 +386,7 @@ function Login({ done }: Readonly<{ done: () => Promise<void> }>) {
           />
         </label>
         <label>
-          <span>Password</span>
+          <span>{t("auth.password")}</span>
           <input
             type="password"
             autoComplete="current-password"
@@ -397,7 +403,7 @@ function Login({ done }: Readonly<{ done: () => Promise<void> }>) {
           </p>
         )}
         <button type="submit" className="primary" disabled={busy}>
-          {busy ? "Signing in…" : "Sign in"}
+          {t(busy ? "auth.signing_in" : "auth.sign_in")}
         </button>
       </form>
     </main>
@@ -413,7 +419,7 @@ function EmailContent({
         {email.error}
       </p>
     );
-  if (!email.data) return <p role="status">Loading email…</p>;
+  if (!email.data) return <p role="status">{t("board.loading_email")}</p>;
   return (
     <>
       <dl className="email-details">
@@ -429,7 +435,7 @@ function EmailContent({
       </div>
       {email.data.extra_links.length > 0 && (
         <>
-          <h3>Other links in this email</h3>
+          <h3>{t("board.other_links")}</h3>
           <ul className="extra-links">
             {email.data.extra_links.map((url) => (
               <li key={url}>
@@ -441,7 +447,9 @@ function EmailContent({
       )}
       {email.data.gmail_link && (
         <p>
-          <External href={email.data.gmail_link}>Open in Gmail ↗</External>
+          <External href={email.data.gmail_link}>
+            {t("board.open_gmail")}
+          </External>
         </p>
       )}
     </>
@@ -493,7 +501,7 @@ function renderActions(
               void openEmail(a.key);
             }}
           >
-            Read reply
+            {t("board.read_reply")}
           </button>
         )}
         <button
@@ -503,7 +511,7 @@ function renderActions(
             void perform(a, "restore");
           }}
         >
-          Restore reminder
+          {t("board.restore")}
         </button>
       </div>
     );
@@ -511,12 +519,12 @@ function renderActions(
     <div className="buttons">
       {(a.kind === "pending" || a.kind === "failed") && (
         <button type="button" className="primary" onClick={reviewOutbox}>
-          Review outbox
+          {t("board.review_outbox")}
         </button>
       )}
       {a.form && (
         <External className="button primary" href={a.form}>
-          Open broker form ↗
+          {t("board.open_form")}
         </External>
       )}
       {a.can_submit && request?.form_help && (
@@ -529,7 +537,7 @@ function renderActions(
             void openEmail(a.key);
           }}
         >
-          Read reply
+          {t("board.read_reply")}
         </button>
       )}
       {a.can_submit && (
@@ -540,7 +548,7 @@ function renderActions(
             setConfirm({ action: a, kind: "submit" });
           }}
         >
-          I submitted the form
+          {t("board.submitted_form")}
         </button>
       )}
       {a.key.startsWith("mail-") && (
@@ -551,7 +559,7 @@ function renderActions(
             void perform(a, "handled");
           }}
         >
-          Mark as handled
+          {t("board.mark_handled")}
         </button>
       )}
       <button
@@ -562,7 +570,7 @@ function renderActions(
           setConfirm({ action: a, kind: "dismiss" });
         }}
       >
-        Dismiss
+        {t("board.dismiss")}
       </button>
     </div>
   );
@@ -580,9 +588,7 @@ function actionBlock(a: Action, controls: BoardControls) {
         <LinkedText
           text={
             a.description ||
-            (a.kind === "pending"
-              ? "Review the waiting emails in the Outbox before they go out."
-              : a.title)
+            (a.kind === "pending" ? t("board.pending_help") : a.title)
           }
         />
       </p>
@@ -598,50 +604,54 @@ function details(r: RequestItem, controls: BoardControls) {
     <div className="details" id={"details-" + r.ref}>
       <div className="detail-grid">
         <section>
-          <h3>Request</h3>
+          <h3>{t("board.request")}</h3>
           <dl>
             <div>
-              <dt>Reference</dt>
+              <dt>{t("board.reference")}</dt>
               <dd>{r.ref}</dd>
             </div>
             <div>
-              <dt>Broker reference</dt>
+              <dt>{t("board.broker_reference")}</dt>
               <dd>{r.their_ref || "—"}</dd>
             </div>
             {r.to && (
               <div>
-                <dt>To</dt>
+                <dt>{t("board.to")}</dt>
                 <dd>{r.to}</dd>
               </div>
             )}
             {r.subject && (
               <div>
-                <dt>Subject</dt>
+                <dt>{t("board.subject")}</dt>
                 <dd>{r.subject}</dd>
               </div>
             )}
             <div>
-              <dt>Sent</dt>
+              <dt>{t("board.sent")}</dt>
               <dd>{<LocalDate value={r.sent_at} />}</dd>
             </div>
             <div>
-              <dt>Response due</dt>
+              <dt>{t("board.due")}</dt>
               <dd>{<LocalDate value={r.due_at} />}</dd>
             </div>
             <div>
-              <dt>Method</dt>
-              <dd>{r.via === "form" ? "Online form" : "Email"}</dd>
+              <dt>{t("board.method")}</dt>
+              <dd>
+                {t(
+                  r.via === "form" ? "board.form_method" : "board.email_method",
+                )}
+              </dd>
             </div>
           </dl>
           <div className="buttons">
             {r.form && (
               <External className="button" href={r.form}>
-                Open broker form ↗
+                {t("board.open_form")}
               </External>
             )}
             {r.website && (
               <External className="button" href={r.website}>
-                Broker website ↗
+                {t("board.website")}
               </External>
             )}
           </div>
@@ -665,11 +675,11 @@ function details(r: RequestItem, controls: BoardControls) {
             <div className="task">
               <p>
                 {r.queued === 1
-                  ? "An email for this request is waiting in the Outbox."
-                  : `${String(r.queued)} emails for this request are waiting in the Outbox.`}
+                  ? t("board.queued_one")
+                  : t("board.queued_many", { count: r.queued })}
               </p>
               <button type="button" onClick={controls.reviewOutbox}>
-                Review outbox
+                {t("board.review_outbox")}
               </button>
             </div>
           )}
@@ -688,14 +698,14 @@ function details(r: RequestItem, controls: BoardControls) {
           </div>
           {r.body && (
             <details className="prepared">
-              <summary>Prepared request text</summary>
+              <summary>{t("board.prepared")}</summary>
               <pre>{r.body}</pre>
-              <CopyButton text={r.body} label="Copy request text" />
+              <CopyButton text={r.body} label={t("board.copy_request")} />
             </details>
           )}
           {r.messages.length > 0 && (
             <>
-              <h3>Replies</h3>
+              <h3>{t("board.replies")}</h3>
               <ul className="replies">
                 {r.messages.map((m) => (
                   <li key={m.key}>
@@ -706,7 +716,7 @@ function details(r: RequestItem, controls: BoardControls) {
                         void openEmail(m.key);
                       }}
                     >
-                      {m.subject || "(no subject)"}
+                      {m.subject || t("board.no_subject")}
                     </button>
                     <span className="muted">
                       {m.sender} · {<LocalDate value={m.time} hasTime />}
@@ -718,7 +728,7 @@ function details(r: RequestItem, controls: BoardControls) {
           )}
         </section>
         <section>
-          <h3>History</h3>
+          <h3>{t("board.history")}</h3>
           {r.history.length > 0 ? (
             <ol className="history">
               {keyed(r.history, (h) => [
@@ -755,7 +765,7 @@ function details(r: RequestItem, controls: BoardControls) {
               ))}
             </ol>
           ) : (
-            <p className="muted">No history recorded.</p>
+            <p className="muted">{t("board.no_history")}</p>
           )}
         </section>
       </div>
@@ -779,7 +789,9 @@ function requestRow(
             <div className="meta">
               {r.website && <span>{domain(r.website)}</span>}
               <span>{r.ref}</span>
-              {r.their_ref && <span>Broker ref {r.their_ref}</span>}
+              {r.their_ref && (
+                <span>{t("board.broker_ref", { ref: r.their_ref })}</span>
+              )}
             </div>
           </div>
           <span className={"badge badge-" + r.status}>{r.status_label}</span>
@@ -790,20 +802,19 @@ function requestRow(
             <span>
               {r.sent_at ? (
                 <>
-                  Sent <LocalDate value={r.sent_at} />
+                  {t("board.sent")} <LocalDate value={r.sent_at} />
                 </>
               ) : (
-                "Not sent"
+                t("board.not_sent")
               )}
             </span>
             {!!r.due_at && !["done", "no_record"].includes(r.status) && (
-              <span>Response due {<LocalDate value={r.due_at} />}</span>
+              <span>
+                {t("board.due")} {<LocalDate value={r.due_at} />}
+              </span>
             )}
             {r.messages.length > 0 && (
-              <span>
-                {r.messages.length}{" "}
-                {r.messages.length === 1 ? "reply" : "replies"}
-              </span>
+              <span>{t("board.reply", { count: r.messages.length })}</span>
             )}
           </span>
           <button
@@ -815,7 +826,7 @@ function requestRow(
               toggle(r.ref);
             }}
           >
-            {isOpen ? "Hide details" : "View details"}
+            {t(isOpen ? "board.hide_details" : "board.view_details")}
           </button>
         </div>
       </div>
@@ -845,7 +856,7 @@ function renderUnmatched(
             )}
           </div>
           <span className="badge">
-            {m ? "Unmatched email" : "Needs attention"}
+            {t(m ? "board.unmatched" : "board.needs_attention")}
           </span>
         </div>
         {group.map((action) => actionBlock(action, controls))}
@@ -910,24 +921,15 @@ function renderRows(controls: BoardControls): React.ReactNode[] {
 }
 
 function emptyText(tab: Tab, search: string, status: string) {
-  const retry = "Try a different search or clear the filters.";
+  const retry = t("board.empty_retry");
   if (tab === "outbox")
     return search
-      ? ["No matching emails", retry]
-      : [
-          "Nothing waiting to send",
-          "Letters and follow-ups you prepare will wait here for review.",
-        ];
-  if (search || status) return ["No matching requests", retry];
+      ? [t("board.empty_outbox_match"), retry]
+      : [t("board.empty_outbox"), t("board.empty_outbox_help")];
+  if (search || status) return [t("board.empty_match"), retry];
   if (tab === "action")
-    return [
-      "Nothing needs your attention",
-      "New tasks will appear here when a broker needs something from you.",
-    ];
-  return [
-    "No requests in this view",
-    "Requests will appear here as their status changes.",
-  ];
+    return [t("board.empty_action"), t("board.empty_action_help")];
+  return [t("board.empty_view"), t("board.empty_view_help")];
 }
 
 function Board({
@@ -948,6 +950,7 @@ function Board({
     kind: "submit" | "dismiss" | "handled";
   }
   const navigate = useNavigate();
+  const active = useLocale();
   const base = `/api/people/${encodeURIComponent(person.slug)}`;
   const [data, setData] = useState<Dashboard | null>(null);
   const [error, setError] = useState("");
@@ -1003,7 +1006,11 @@ function Board({
       document.removeEventListener("visibilitychange", refresh);
       window.removeEventListener("focus", refresh);
     };
-  }, [load]);
+  }, [load, active]);
+
+  useEffect(() => {
+    if (data?.language && data.language !== locale()) setLocale(data.language);
+  }, [data?.language, active]);
 
   function changeTab(next: Tab) {
     setTab(next);
@@ -1212,10 +1219,9 @@ function Board({
     );
   else if (rows.length > 0) list = rows;
 
-  let confirmLabel = "Dismiss reminder";
-  if (busy) confirmLabel = "Saving…";
-  else if (confirm?.kind === "submit")
-    confirmLabel = "Yes, I submitted the form";
+  let confirmLabel = t("board.dismiss_reminder");
+  if (busy) confirmLabel = t("app.saving");
+  else if (confirm?.kind === "submit") confirmLabel = t("board.confirm_submit");
 
   return (
     <main className="container">
@@ -1223,7 +1229,8 @@ function Board({
         <div>
           <h1>{data?.name || person.name}</h1>
           <p className="muted">
-            Data broker requests{data?.mailbox ? ` · ${data.mailbox}` : ""}
+            {t("board.subtitle")}
+            {data?.mailbox ? ` · ${data.mailbox}` : ""}
           </p>
         </div>
         {data?.configured && !isSettingUp && (
@@ -1235,16 +1242,16 @@ function Board({
               }}
               disabled={!!busy}
             >
-              {busy === "refresh"
-                ? "Checking mailbox…"
-                : "Check for new replies"}
+              {t(
+                busy === "refresh" ? "board.checking_mail" : "board.check_mail",
+              )}
             </button>
             <span className="muted">
-              Last checked:{" "}
+              {t("board.last_checked")}{" "}
               {data.last_scan ? (
                 <LocalDate value={data.last_scan} hasTime />
               ) : (
-                "Never"
+                t("board.never")
               )}
             </span>
           </div>
@@ -1260,7 +1267,7 @@ function Board({
               void load();
             }}
           >
-            Reload
+            {t("app.reload")}
           </button>
         </div>
       )}
@@ -1274,7 +1281,7 @@ function Board({
               setNotice("");
             }}
           >
-            Close
+            {t("app.close")}
           </button>
         </div>
       )}
@@ -1286,7 +1293,7 @@ function Board({
         ),
       )}
 
-      {!data && !error && <p role="status">Loading requests…</p>}
+      {!data && !error && <p role="status">{t("board.loading")}</p>}
       <MailResultNotice />
       {profileSaved && (
         <ProfileNotice
@@ -1310,7 +1317,7 @@ function Board({
       )}
       {data?.configured && !isSettingUp && (
         <>
-          <nav className="views" aria-label="Dashboard views">
+          <nav className="views" aria-label={t("nav.views")}>
             {views.map((v) => (
               <button
                 key={v.id}
@@ -1321,7 +1328,7 @@ function Board({
                   changeView(v.id);
                 }}
               >
-                {v.label}
+                {t(v.label)}
               </button>
             ))}
           </nav>
@@ -1360,32 +1367,32 @@ function Board({
           {view === "requests" && (
             <>
               <Tools run={setCommand} teachKinds={data.teach_kinds ?? []} />
-              <nav className="tabs" aria-label="Request views">
-                {tabs.map((t) => (
+              <nav className="tabs" aria-label={t("nav.tabs")}>
+                {tabs.map((item) => (
                   <button
-                    key={t.id}
+                    key={item.id}
                     type="button"
-                    className={tab === t.id ? "selected" : ""}
-                    aria-current={tab === t.id ? "page" : undefined}
+                    className={tab === item.id ? "selected" : ""}
+                    aria-current={tab === item.id ? "page" : undefined}
                     onClick={() => {
-                      changeTab(t.id);
+                      changeTab(item.id);
                     }}
                   >
-                    {t.label}
-                    <span className="count">{count(t.id)}</span>
+                    {t(item.label)}
+                    <span className="count">{count(item.id)}</span>
                   </button>
                 ))}
               </nav>
               <div className="filters">
                 <label className="search">
-                  <span className="sr-only">Search requests</span>
+                  <span className="sr-only">{t("board.search")}</span>
                   <input
                     type="search"
-                    placeholder={
+                    placeholder={t(
                       tab === "outbox"
-                        ? "Search waiting emails"
-                        : "Search brokers, references, or replies"
-                    }
+                        ? "board.search_outbox"
+                        : "board.search_requests",
+                    )}
                     value={search}
                     onChange={(event) => {
                       setSearch(event.target.value);
@@ -1394,14 +1401,14 @@ function Board({
                 </label>
                 {tab !== "outbox" && (
                   <label>
-                    <span className="sr-only">Filter by status</span>
+                    <span className="sr-only">{t("board.filter_status")}</span>
                     <select
                       value={status}
                       onChange={(event) => {
                         setStatus(event.target.value);
                       }}
                     >
-                      <option value="">All statuses</option>
+                      <option value="">{t("board.all_statuses")}</option>
                       {statuses.map(([value, label]) => (
                         <option key={value} value={value}>
                           {label}
@@ -1419,7 +1426,7 @@ function Board({
                       setStatus("");
                     }}
                   >
-                    Clear filters
+                    {t("board.clear_filters")}
                   </button>
                 )}
               </div>
@@ -1431,11 +1438,11 @@ function Board({
 
       {confirm && (
         <Modal
-          title={
+          title={t(
             confirm.kind === "submit"
-              ? "Have you submitted this form?"
-              : "Dismiss this reminder?"
-          }
+              ? "board.submit_title"
+              : "board.dismiss_title",
+          )}
           close={() => {
             if (!busy) setConfirm(null);
           }}
@@ -1447,9 +1454,11 @@ function Board({
           </p>
           {confirm.action.ref && <p className="muted">{confirm.action.ref}</p>}
           <p>
-            {confirm.kind === "submit"
-              ? "Only confirm if you have submitted the form on the broker's website. This records your submission and continues tracking the broker's response."
-              : "This hides the reminder from the dashboard and future digests. The broker's request status stays the same, and you can restore the reminder later."}
+            {t(
+              confirm.kind === "submit"
+                ? "board.submit_help"
+                : "board.dismiss_help",
+            )}
           </p>
           <div className="buttons dialog-actions">
             <button
@@ -1459,7 +1468,7 @@ function Board({
                 setConfirm(null);
               }}
             >
-              Cancel
+              {t("app.cancel")}
             </button>
             <button
               type="button"
@@ -1495,7 +1504,7 @@ function Board({
 
       {email && (
         <Modal
-          title={email.data?.title || "Original email"}
+          title={email.data?.title || t("board.original_email")}
           close={() => {
             emailSequence.current++;
             setEmail(null);

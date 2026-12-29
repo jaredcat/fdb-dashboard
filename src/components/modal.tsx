@@ -1,5 +1,7 @@
 import React, { useEffect, useRef } from "react";
 
+import { t } from "../lib/i18n";
+
 export function Modal({
   title,
   close,
@@ -30,9 +32,9 @@ export function Modal({
           type="button"
           className="quiet"
           onClick={close}
-          aria-label="Close dialog"
+          aria-label={t("dialog.close")}
         >
-          Close
+          {t("app.close")}
         </button>
       </div>
       {children}

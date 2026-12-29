@@ -15,7 +15,7 @@ from fuck_data_brokers import (
     tracker,
 )
 
-from . import core, digest, outbox
+from . import core, digest, i18n, outbox
 from .core import Unavailable
 
 State = dict[str, Any]
@@ -23,20 +23,20 @@ LIMIT = 100
 QUERY_LIMIT = 200
 
 STATUS = {
-    "not asked yet": "Not asked yet",
-    "already asked": "Already asked",
-    "letter written, not sent": "Letter waiting",
-    "form sheet written, not submitted": "Form waiting",
-    "skipped by you": "Skipped",
-    "off the list, no further requests": "Off the list",
-    'sells work contacts; written to only after "business on"': "Work contacts",
-    "platform (app-*); excluded while app emails are off": "Platform excluded",
-    "platform (app-*); written to only when named with --match": "Platform",
-    'not on a registry; written to only by its full name, or after "registered off"': "Not on a registry",
-    "phone company (tel-*); written to only once it is yours: telecom NAME": "Not asked yet",
-    "choose by full name, even with business on": "Only when chosen",
-    "use optout-all or choose by full name, even with business on": "Only when chosen",
-    "choose by full name or run business on": "Work contacts",
+    "not asked yet": "brokers.not_asked",
+    "already asked": "brokers.already_asked",
+    "letter written, not sent": "brokers.letter_waiting",
+    "form sheet written, not submitted": "brokers.form_waiting",
+    "skipped by you": "brokers.skipped",
+    "off the list, no further requests": "brokers.off_list",
+    'sells work contacts; written to only after "business on"': "brokers.work_contacts",
+    "platform (app-*); excluded while app emails are off": "brokers.platform_excluded",
+    "platform (app-*); written to only when named with --match": "brokers.platform",
+    'not on a registry; written to only by its full name, or after "registered off"': "brokers.not_registry",
+    "phone company (tel-*); written to only once it is yours: telecom NAME": "brokers.not_asked",
+    "choose by full name, even with business on": "brokers.only_chosen",
+    "use optout-all or choose by full name, even with business on": "brokers.only_chosen",
+    "choose by full name or run business on": "brokers.work_contacts",
 }
 
 POLICIES: dict[str, Callable[[State, bool | None], dict[str, Any]]] = {
@@ -67,7 +67,7 @@ def _broker_guidance(profile: State, broker: State) -> str:
     guidance = _guidance(profile, broker)
     if regions.number_email(broker):
         name = broker.get("alias", broker["name"])
-        guidance += f' This service needs your own number. Use letters --match "{name}" --my-number in f-ck_data_brokers.'
+        guidance += i18n.t("brokers.number_needed", name=name)
     return guidance
 
 
@@ -115,9 +115,10 @@ def listing(state: State, text: str = "") -> dict[str, Any]:
     brokers: list[dict[str, Any]] = []
     for key, row in zip(keys, found["brokers"], strict=True):
         broker = state["brokers"][key]
-        status = STATUS.get(row["status"], row["status"])
+        mapped = STATUS.get(row["status"])
+        status = i18n.t(mapped) if mapped else row["status"]
         if telecom.is_tel(key) and not telecom.tel_ok(state, key) and key not in skipped:
-            status = "Not your phone company"
+            status = i18n.t("brokers.not_phone")
         kind = row.get("type", "")
         brokers.append(
             {
@@ -175,63 +176,65 @@ def listing(state: State, text: str = "") -> dict[str, Any]:
 
 def get(text: str = "") -> dict[str, Any]:
     if len(text) > QUERY_LIMIT:
-        raise Unavailable("That search is too long.", 400)
+        raise Unavailable("brokers.search_long", 400)
     with core.person():
         state = storage.load()
         if not state.get("profile"):
-            raise Unavailable("This profile has not been set up.", 404)
+            raise Unavailable("error.not_setup", 404)
         return listing(state, text)
 
 
 def find(state: State, key: str) -> State:
     broker = regions.available(state).get(key)
     if not broker:
-        raise errors.Oops("That broker is no longer on the list.")
+        raise errors.Oops(i18n.t("brokers.gone"))
     return broker
 
 
 def skip(state: State, key: str, undo: bool) -> str:
     name = digest.clean(find(state, key)["name"])
     outbox.skip(state, key, undo)
-    return ("No longer skipping " if undo else "Skipping ") + name + "."
+    return i18n.t("tools.unskipping" if undo else "tools.skipping", name=name)
 
 
 def set_policy(state: State, policy: str, on: bool) -> str:
     if policy not in POLICIES:
-        raise errors.Oops("Unknown setting.")
+        raise errors.Oops(i18n.t("brokers.unknown_setting"))
     if regions.region(state["profile"]) and policy != "business":
-        raise errors.Oops("That setting is not used where you live.")
+        raise errors.Oops(i18n.t("brokers.unused"))
     before = len(state["requests"])
     POLICIES[policy](state, on)
     removed = before - len(state["requests"])
-    words = {
-        ("business", True): "Sellers of work contacts now get letters.",
-        ("business", False): "Sellers of work contacts no longer get letters.",
-        ("registered", True): "Only brokers on a government registry now get letters.",
-        ("registered", False): "Every broker on the list can now get letters.",
-        ("avoid_apps", True): "Platforms are now excluded.",
-        ("avoid_apps", False): "Platforms you choose can now get letters.",
-    }[(policy, on)]
+    keys = {
+        ("business", True): "brokers.policy_business_on",
+        ("business", False): "brokers.policy_business_off",
+        ("registered", True): "brokers.policy_registered_on",
+        ("registered", False): "brokers.policy_registered_off",
+        ("avoid_apps", True): "brokers.policy_apps_on",
+        ("avoid_apps", False): "brokers.policy_apps_off",
+    }
+    words = i18n.t(keys[(policy, on)])
     if removed:
-        words += f" Discarded {removed} unsent draft{'s' * (removed != 1)}."
+        words += i18n.t("brokers.discarded_drafts", count=removed)
     return words
 
 
 def _profile_fields(state: State, key: str, broker: State, profile: State) -> list[dict[str, str]]:
-    fields = [{"label": "Copy name", "value": profile["name"]}]
+    fields = [{"label": i18n.t("brokers.copy_name"), "value": profile["name"]}]
     for number, address in enumerate(person.lookup_emails(profile)):
-        fields.append({"label": "Copy other email" if number else "Copy email", "value": address})
+        fields.append(
+            {
+                "label": i18n.t("brokers.copy_other_email" if number else "brokers.copy_email"),
+                "value": address,
+            }
+        )
     if not broker.get("regional"):
-        for name, label in (
-            ("city", "Copy city"),
-            ("region", "Copy region"),
-            ("country", "Copy country"),
-        ):
+        for name in ("city", "region", "country"):
             if profile.get(name):
-                fields.append({"label": label, "value": profile[name]})
+                fields.append({"label": i18n.t("brokers.copy_" + name), "value": profile[name]})
     phone: str = telecom.with_phone(state, key, profile).get("phone", "")
     if phone and telecom.is_tel(key):
-        fields.append({"label": "Copy phone", "value": phone})
+        fields.append({"label": i18n.t("brokers.copy_phone"), "value": phone})
     return fields
 
 
@@ -253,15 +256,13 @@ def form_help(state: State, request: State, withheld: bool) -> dict[str, Any]:
         guidance.append(coverage.instructions(key))
     needs = telecom.form_needs(key)
     if needs:
-        guidance.append(f"It needs: {needs}.")
+        guidance.append(i18n.t("brokers.needs", needs=needs))
     fields: list[dict[str, str]] = help_["fields"]
     if regions.private_form(broker, key):
-        guidance.append(
-            "Only paste text if the site has a request box. Enter your own contact or device details on the official page."
-        )
+        guidance.append(i18n.t("brokers.private_form"))
     else:
         fields.extend(_profile_fields(state, key, broker, profile))
     if request.get("body"):
-        fields.append({"label": "Copy request text", "value": request["body"]})
+        fields.append({"label": i18n.t("brokers.copy_request"), "value": request["body"]})
     help_["source"] = source
     return help_

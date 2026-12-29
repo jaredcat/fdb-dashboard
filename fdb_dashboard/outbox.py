@@ -4,6 +4,8 @@ from typing import Any
 
 from fuck_data_brokers import errors, person, records, tracker
 
+from . import i18n
+
 
 def item_id(item: dict[str, Any]) -> str:
     """A first letter is named by its reference, a follow-up by reference and label."""
@@ -21,10 +23,10 @@ def waiting(state: dict[str, Any]) -> list[dict[str, Any]]:
 
 def _kind(label: str) -> str:
     if label == "request":
-        return "First letter"
+        return i18n.t("outbox.first")
     words = records.mail_label(label.removeprefix("answer-"))
     if label.startswith("answer-"):
-        return "Answer: " + words
+        return i18n.t("outbox.answer", label=words)
     return words[:1].upper() + words[1:]
 
 
@@ -58,9 +60,7 @@ def _find(state: dict[str, Any], ids: list[str]) -> list[dict[str, Any]]:
     found = {item_id(item): item for item in waiting(state)}
     missing = [name for name in ids if name not in found]
     if missing:
-        raise errors.Oops(
-            "No longer waiting to be sent: " + ", ".join(missing) + ". Nothing was changed."
-        )
+        raise errors.Oops(i18n.t("outbox.missing", ids=", ".join(missing)))
     return [found[name] for name in dict.fromkeys(ids)]
 
 
@@ -91,15 +91,15 @@ def leave_out(state: dict[str, Any], name: str) -> str:
     ref, label = item["ref"], item["label"]
     if label != "request":
         records.clear_mail(state, lambda m: m["ref"] == ref and m["label"] == label, sent=False)
-        return f"Set aside the {_kind(label).lower()} for {item['broker']}."
+        return i18n.t("outbox.set_aside", kind=_kind(label).lower(), name=item["broker"])
     skip(state, state["requests"][ref]["broker"])
-    return f"Skipping {item['broker']}."
+    return i18n.t("outbox.skipping", name=item["broker"])
 
 
 def skip(state: dict[str, Any], key: str, undo: bool = False) -> None:
     """Skip one broker by its key, as roster.skip_brokers does for every name match."""
     if key not in state["brokers"]:
-        raise errors.Oops("That broker is no longer on the list.")
+        raise errors.Oops(i18n.t("brokers.gone"))
     skipped = set(state.get("skip", []))
     skipped = skipped - {key} if undo else skipped | {key}
     state["skip"] = sorted(skipped)

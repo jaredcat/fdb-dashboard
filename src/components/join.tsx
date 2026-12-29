@@ -2,7 +2,9 @@ import { useNavigate } from "@tanstack/react-router";
 import React, { useEffect, useState } from "react";
 
 import { api } from "../lib/api";
+import { t } from "../lib/i18n";
 import type { Person } from "../lib/types";
+import { LanguageSelect } from "./language-select";
 import { ThemeToggle } from "./theme-toggle";
 
 function AccountForm({
@@ -34,7 +36,7 @@ function AccountForm({
   async function send(event: React.SyntheticEvent<HTMLFormElement>) {
     event.preventDefault();
     if (password !== repeated) {
-      setError("The passwords do not match.");
+      setError(t("auth.password_mismatch"));
       return;
     }
     setBusy(true);
@@ -59,7 +61,7 @@ function AccountForm({
       <p className="muted">{intro}</p>
       {needsCode && (
         <label>
-          <span>Setup code</span>
+          <span>{t("auth.setup_code")}</span>
           <input
             required
             name="code"
@@ -73,7 +75,7 @@ function AccountForm({
         </label>
       )}
       <label>
-        <span>Username</span>
+        <span>{t("auth.username")}</span>
         <input
           required
           name="username"
@@ -88,7 +90,7 @@ function AccountForm({
         />
       </label>
       <label>
-        <span>Password</span>
+        <span>{t("auth.password")}</span>
         <input
           required
           type="password"
@@ -100,10 +102,10 @@ function AccountForm({
             setPassword(event.target.value);
           }}
         />
-        <small className="muted">At least 12 characters.</small>
+        <small className="muted">{t("auth.password_length")}</small>
       </label>
       <label>
-        <span>Repeat password</span>
+        <span>{t("auth.repeat_password")}</span>
         <input
           required
           type="password"
@@ -121,7 +123,7 @@ function AccountForm({
         </p>
       )}
       <button type="submit" className="primary" disabled={busy}>
-        {busy ? "Creating account…" : action}
+        {busy ? t("auth.creating_account") : action}
       </button>
     </form>
   );
@@ -131,6 +133,7 @@ function Page({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <main className="center">
       <div className="corner">
+        <LanguageSelect />
         <ThemeToggle />
       </div>
       {children}
@@ -143,9 +146,9 @@ export function Bootstrap({ done }: Readonly<{ done: () => Promise<void> }>) {
     <Page>
       <AccountForm
         needsCode
-        title="Set up FDB Dashboard"
-        intro="Create the administrator account. The setup code is in the server's log."
-        action="Create account"
+        title={t("auth.setup_title")}
+        intro={t("auth.setup_intro")}
+        action={t("auth.create_account")}
         initial="admin"
         submit={async (values) => {
           await api("/api/bootstrap", values);
@@ -181,7 +184,7 @@ export function Invite({ token }: Readonly<{ token: string }>) {
     return (
       <Page>
         <div className="panel login">
-          <h1>Invite not available</h1>
+          <h1>{t("auth.invite_unavailable")}</h1>
           <p className="error" role="alert">
             {error}
           </p>
@@ -191,15 +194,15 @@ export function Invite({ token }: Readonly<{ token: string }>) {
   if (!person)
     return (
       <Page>
-        <p role="status">Checking invite…</p>
+        <p role="status">{t("auth.checking_invite")}</p>
       </Page>
     );
   return (
     <Page>
       <AccountForm
-        title={`Welcome, ${person.name}`}
-        intro="Choose how you will sign in. Next, you'll fill in your details and connect a mailbox."
-        action="Create account"
+        title={t("auth.welcome", { name: person.name })}
+        intro={t("auth.invite_intro")}
+        action={t("auth.create_account")}
         initial={person.slug}
         submit={async ({ username, password }) => {
           const joined = await api<Person>("/api/invite", {

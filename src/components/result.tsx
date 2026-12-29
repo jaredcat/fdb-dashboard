@@ -1,5 +1,6 @@
 import { useState } from "react";
 
+import { t } from "../lib/i18n";
 import { CopyButton, External, keyed, LinkedText } from "./shared";
 
 interface Item {
@@ -48,18 +49,21 @@ export function ResultView({
       ))}
       {answer && (
         <section className="result-section">
-          <h3>Your answer</h3>
+          <h3>{t("result.your_answer")}</h3>
           <p className="muted">
             {answer.queued
-              ? `Waiting in the Outbox for ${answer.to}. Nothing has been sent.`
-              : "Reply to their email with this text."}
+              ? t("result.queued", { to: answer.to })
+              : t("result.reply_text")}
           </p>
           {answer.subject && <p>{answer.subject}</p>}
           <pre>{answer.body}</pre>
           <div className="buttons">
-            <CopyButton text={answer.body} label="Copy answer" />
+            <CopyButton text={answer.body} label={t("result.copy_answer")} />
             {answer.subject && (
-              <CopyButton text={answer.subject} label="Copy subject" />
+              <CopyButton
+                text={answer.subject}
+                label={t("outbox.copy_subject")}
+              />
             )}
           </div>
         </section>
@@ -93,12 +97,12 @@ export function ResultView({
         <div className="buttons dialog-actions">
           {outcome.forms && (
             <button type="button" onClick={reviewForms}>
-              View forms
+              {t("result.view_forms")}
             </button>
           )}
           {outcome.outbox && (
             <button type="button" className="primary" onClick={reviewOutbox}>
-              Review outbox
+              {t("board.review_outbox")}
             </button>
           )}
         </div>
@@ -132,7 +136,7 @@ export function MatchPicker({
     >
       <p>{message}</p>
       <label className="field">
-        <span>Request</span>
+        <span>{t("board.request")}</span>
         <select
           value={chosen}
           onChange={(event) => {
@@ -153,10 +157,10 @@ export function MatchPicker({
       )}
       <div className="buttons dialog-actions">
         <button type="button" disabled={busy} onClick={back}>
-          Back
+          {t("result.back")}
         </button>
         <button type="submit" className="primary" disabled={busy}>
-          {busy ? "Working…" : "Read reply"}
+          {t(busy ? "app.working" : "board.read_reply")}
         </button>
       </div>
     </form>

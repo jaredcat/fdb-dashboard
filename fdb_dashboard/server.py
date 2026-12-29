@@ -30,6 +30,7 @@ from . import (
     config,
     core,
     demo,
+    i18n,
     mailsetup,
     model,
     notify,
@@ -256,17 +257,17 @@ class Auth:
         key, now = f"{kind} {address}", time.time()
         recent = [t for t in self.attempts.get(key, []) if t > now - 300]
         if len(recent) >= 10:
-            raise Unavailable("Too many attempts. Try again in five minutes.", 429)
+            raise Unavailable("error.too_many", 429)
         self.attempts[key] = [*recent, now]
 
     def login(self, address: str, body: dict[str, Any]) -> str:
         self.throttle("login", address)
         user, password = body.get("username"), body.get("password")
         if not isinstance(user, str) or not isinstance(password, str):
-            raise Unavailable("Incorrect username or password.", 401)
+            raise Unavailable("error.incorrect_login", 401)
         stored = self.users.get(user)
         if not verify_password(password, stored or self.dummy) or not stored:
-            raise Unavailable("Incorrect username or password.", 401)
+            raise Unavailable("error.incorrect_login", 401)
         return user
 
 
@@ -327,18 +328,16 @@ class Server(ThreadingHTTPServer):
         if absent and not create:
             if missing is not None:
                 return missing()
-            raise Unavailable("This profile has not been set up.", 404)
+            raise Unavailable("error.not_setup", 404)
         if not self.slots.acquire(timeout=10):
-            raise Unavailable("The dashboard is busy. Try again in a moment.", 503)
+            raise Unavailable("error.busy", 503)
         try:
             # Entering a person's data creates a missing directory.
             with self.person(slug):
                 return work()
         except OSError:
             if absent and not Path(self.people[slug]["home"]).is_dir():
-                raise Unavailable(
-                    "The data directory for this person could not be created.", 500
-                ) from None
+                raise Unavailable("error.data_dir", 500) from None
             raise
         finally:
             self.slots.release()
@@ -388,25 +387,29 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def handle_any(self) -> None:
+        token = i18n.set_locale(i18n.negotiate(self.headers.get("Accept-Language")))
         try:
             self.route(urllib.parse.urlsplit(self.path).path)
         except Unavailable as error:
             self.send(error.status, {"error": str(error)})
         except errors.Oops:
-            self.send(
-                503,
-                {"error": "The data broker tool is busy or unavailable. Try again in a moment."},
-            )
+            self.send(503, {"error": i18n.t("error.upstream_busy")})
         except (BrokenPipeError, ConnectionResetError):
             pass
         except Exception as error:  # noqa: BLE001 - never leak details to the browser
             print(f"Request failed: {type(error).__name__}", flush=True)
-            self.send(500, {"error": "The dashboard could not complete this operation."})
+            self.send(500, {"error": i18n.t("error.operation_failed")})
+        finally:
+            i18n.reset_locale(token)
 
     do_GET = do_HEAD = do_POST = handle_any  # noqa: N815 - names set by http.server
 
     def do_other(self) -> None:
-        self.send(405, {"error": "Method not allowed."})
+        token = i18n.set_locale(i18n.negotiate(self.headers.get("Accept-Language")))
+        try:
+            self.send(405, {"error": i18n.t("error.method")})
+        finally:
+            i18n.reset_locale(token)
 
     do_PUT = do_DELETE = do_PATCH = do_OPTIONS = do_other  # noqa: N815 - names set by http.server
 
@@ -426,7 +429,7 @@ class Handler(BaseHTTPRequestHandler):
             or not same
             or self.headers.get("Sec-Fetch-Site") == "cross-site"
         ):
-            raise Unavailable("The request could not be verified. Reload the page.", 403)
+            raise Unavailable("error.unverified", 403)
         try:
             length = int(self.headers.get("Content-Length") or 0)
             if not 0 <= length <= most:
@@ -458,21 +461,21 @@ class Handler(BaseHTTPRequestHandler):
         if reading and path == "/api/session":
             return self.session(server, user, groups)
         if not user:
-            raise Unavailable("Sign in to continue.", 401)
+            raise Unavailable("error.sign_in", 401)
         return self.signed_in(server, path, user, groups)
 
     def signed_in(self, server: Server, path: str, user: str, groups: list[str]) -> None:
         if path.startswith("/api/admin/") and config.admin_enabled():
             return self.admin(path.removeprefix("/api/admin/"), user)
         match = re.fullmatch(
-            r"/api/people/([^/]+)(?:/(refresh|action|command|brokers|profile|schedule|notify|mail|mail/oauth/start|mail/smtp|mail/disconnect|email/[^/]+))?",
+            r"/api/people/([^/]+)(?:/(refresh|action|command|brokers|profile|schedule|notify|language|mail|mail/oauth/start|mail/smtp|mail/disconnect|email/[^/]+))?",
             path,
         )
         if not match:
             raise Unavailable.not_found()
         slug, operation = match.group(1), match.group(2) or ""
         if slug not in server.people or not allowed(server.people[slug], user, groups):
-            raise Unavailable("This dashboard is not available.", 404)
+            raise Unavailable("error.no_access", 404)
         return self.person(server, slug, operation, user)
 
     def sign_in(self, auth: Auth, path: str) -> Callable[[], None] | None:
@@ -547,10 +550,17 @@ class Handler(BaseHTTPRequestHandler):
             )
         if self.command == "POST" and operation == "notify":
             return self.send(200, server.run_for(slug, lambda: notify.save_settings(self.body())))
+        if self.command == "POST" and operation == "language":
+            body = self.body()
+            if set(body) != {"language"}:
+                raise Unavailable.invalid()
+            return self.send(
+                200, server.run_for(slug, lambda: i18n.save_language(body.get("language")))
+            )
         if self.command == "POST" and operation == "profile":
             values = onboarding.check(self.body())
             if not values["accept_policy"] and not Path(server.people[slug]["home"]).is_dir():
-                raise Unavailable("Accept the f-ck_data_brokers policy to continue.", 400)
+                raise Unavailable("error.accept_policy", 400)
             return self.send(
                 200,
                 server.run_for(
@@ -579,6 +589,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, server.run_for(slug, schedule.view, missing=schedule.blank))
         if operation == "notify":
             return self.send(200, server.run_for(slug, notify.view, missing=notify.blank))
+        if operation == "language":
+            return self.send(
+                200,
+                server.run_for(slug, i18n.view, missing=lambda: {"language": i18n.DEFAULT}),
+            )
         if operation.startswith("email/"):
             key = urllib.parse.unquote(operation[6:])
             return self.send(
@@ -590,9 +605,9 @@ class Handler(BaseHTTPRequestHandler):
     def admin(self, operation: str, user: str) -> None:
         server = cast("Server", self.server)
         if not server.auth.is_admin(user):
-            raise Unavailable("Only an administrator can do this.", 403)
+            raise Unavailable("error.admin_only", 403)
         if self.command == "POST" and demo.active():
-            raise Unavailable("The demo does not save Admin changes.", 400)
+            raise Unavailable("error.demo_admin", 400)
         base = self.mail_base()
         if self.command in ("GET", "HEAD"):
             if operation == "people":
@@ -661,9 +676,9 @@ class Handler(BaseHTTPRequestHandler):
         if body:
             raise Unavailable.invalid()
         token = cast("str", server.run_for(slug, mailsetup.disconnect))
-        message = "Mailbox disconnected."
+        message = i18n.t("mailbox.disconnected")
         if not mailsetup.revoke(token):
-            message += " Google could not be told, so remove this app in your Google account."
+            message += i18n.t("mailbox.google_revoke")
         result = cast("dict[str, Any]", server.run_for(slug, lambda: mailsetup.status(base)))
         return self.send(200, {**result, "message": message})
 
@@ -739,9 +754,14 @@ class Handler(BaseHTTPRequestHandler):
                 raise Unavailable.not_found()
             file = root / "index.html"
             if not file.is_file():
-                raise Unavailable("The web app has not been built.", 503)
+                raise Unavailable("error.not_built", 503)
         kind = mimetypes.guess_type(file.name)[0] or "application/octet-stream"
         self.send(200, file.read_bytes(), kind)
+
+
+def _refresh_mail() -> dict[str, str]:
+    with i18n.person_locale():
+        return model.refresh()
 
 
 def refresh_periodically(server: Server, stop: threading.Event) -> None:
@@ -760,7 +780,7 @@ def refresh_periodically(server: Server, stop: threading.Event) -> None:
                 if not (Path(person["home"]) / "state.json").exists():
                     continue
                 try:
-                    server.run_for(slug, model.refresh)
+                    server.run_for(slug, _refresh_mail)
                 except Exception as error:  # noqa: BLE001 - keep checking the others
                     status = getattr(error, "status", type(error).__name__)
                     print(f"Periodic mailbox check failed for {slug} ({status}).", flush=True)

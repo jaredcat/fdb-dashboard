@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { api, ApiError } from "../lib/api";
+import { t } from "../lib/i18n";
 import type { RequestItem } from "../lib/types";
 import { Modal } from "./modal";
 import { MatchPicker, ResultView, type Outcome } from "./result";
@@ -32,85 +33,89 @@ const REPLY_LIMIT = 100_000;
 
 const limit = (value: number): Field => ({
   key: "limit",
-  label: "Most to handle at once",
+  label: t("tools.limit"),
   type: "number",
   value,
 });
 
-export const sendCommand: Command = {
-  name: "send",
-  label: "Send queued mail",
-  explain:
-    "Sends real email from your mailbox to brokers. This cannot be undone.",
-  fields: [limit(20)],
-};
+export function sendCommand(): Command {
+  return {
+    name: "send",
+    label: t("tools.send"),
+    explain: t("tools.send_help"),
+    fields: [limit(20)],
+  };
+}
 
-export const newBrokerCommand: Command = {
-  name: "add_broker",
-  label: "Add a broker",
-  explain: "Adds a company that is missing from the list.",
-  fields: [
-    { key: "name", label: "Name" },
-    { key: "email", label: "Privacy email", optional: true },
-    { key: "website", label: "Website", optional: true },
-  ],
-};
+export function newBrokerCommand(): Command {
+  return {
+    name: "add_broker",
+    label: t("tools.add_broker"),
+    explain: t("tools.add_broker_help"),
+    fields: [
+      { key: "name", label: t("tools.name") },
+      { key: "email", label: t("tools.privacy_email"), optional: true },
+      { key: "website", label: t("tools.website"), optional: true },
+    ],
+  };
+}
 
-export const fixCommand: Command = {
-  name: "fix",
-  label: "Correct a broker",
-  explain: "Corrects a broker's privacy address or request page for good.",
-  fields: [
-    { key: "text", label: "Broker name" },
-    { key: "email", label: "Privacy email", optional: true },
-    { key: "page", label: "Request page", optional: true },
-    { key: "undo", label: "Drop my correction", type: "check", value: false },
-  ],
-};
+export function fixCommand(): Command {
+  return {
+    name: "fix",
+    label: t("tools.fix"),
+    explain: t("tools.fix_help"),
+    fields: [
+      { key: "text", label: t("tools.broker_name") },
+      { key: "email", label: t("tools.privacy_email"), optional: true },
+      { key: "page", label: t("tools.request_page"), optional: true },
+      { key: "undo", label: t("tools.drop_fix"), type: "check", value: false },
+    ],
+  };
+}
 
 const commands = (teachKinds: [string, string][]): Command[] => [
-  sendCommand,
+  sendCommand(),
   {
     name: "letters",
-    label: "Write letters",
-    explain: "Writes deletion requests for review. Nothing is sent.",
+    label: t("tools.letters"),
+    explain: t("tools.letters_help"),
     fields: [
       limit(20),
-      { key: "match", label: "Only brokers matching", optional: true },
+      { key: "match", label: t("tools.match"), optional: true },
       {
         key: "everything",
-        label: "Ask for everything, account included",
+        label: t("tools.everything"),
         type: "check",
         value: false,
         needs: "match",
-        hint: "For a platform you name above. It asks them to close your account and delete all of it.",
+        hint: t("tools.everything_help"),
       },
     ],
   },
   {
     name: "forms",
-    label: "Prepare forms",
-    explain: "Lists broker forms for you to fill in yourself.",
+    label: t("tools.forms"),
+    explain: t("tools.forms_help"),
     fields: [
       limit(5),
-      { key: "match", label: "Only brokers matching", optional: true },
+      { key: "match", label: t("tools.match"), optional: true },
     ],
   },
   {
     name: "chase",
-    label: "Chase late brokers",
-    explain:
-      "Writes reminders and complaints for late brokers. Nothing is sent.",
+    label: t("tools.chase"),
+    explain: t("tools.chase_help"),
   },
   {
     name: "routine",
-    label: "Run routine",
-    explain: "Brings the broker list up to date and prepares what is due.",
+    label: t("tools.routine"),
+    explain: t("tools.routine_help"),
     fields: [
       limit(20),
       {
         key: "send",
-        label: "Also send real email to brokers",
+        label: t("tools.also_send"),
         type: "check",
         value: false,
       },
@@ -118,47 +123,51 @@ const commands = (teachKinds: [string, string][]): Command[] => [
   },
   {
     name: "reply",
-    label: "Paste a reply",
-    explain:
-      "Reads a broker's reply and finds the request it answers. Include the subject line if you can.",
-    fields: [{ key: "text", label: "The reply", type: "long" }],
+    label: t("tools.reply"),
+    explain: t("tools.reply_help"),
+    fields: [{ key: "text", label: t("tools.reply_text"), type: "long" }],
   },
   {
     name: "more",
-    label: "Other places to opt out",
-    explain: "Shows further services that remove your details.",
+    label: t("tools.more"),
+    explain: t("tools.more_help"),
     immediate: true,
   },
   {
     name: "skip",
-    label: "Skip a broker",
-    explain: "Stops writing to a broker, or starts again.",
+    label: t("tools.skip"),
+    explain: t("tools.skip_help"),
     fields: [
-      { key: "text", label: "Broker name" },
-      { key: "undo", label: "Stop skipping it", type: "check", value: false },
+      { key: "text", label: t("tools.broker_name") },
+      {
+        key: "undo",
+        label: t("tools.stop_skipping"),
+        type: "check",
+        value: false,
+      },
     ],
   },
-  newBrokerCommand,
-  fixCommand,
+  newBrokerCommand(),
+  fixCommand(),
   {
     name: "teach",
-    label: "Teach a reply phrase",
-    explain: "Teaches how to read a phrase brokers use in replies.",
+    label: t("tools.teach"),
+    explain: t("tools.teach_help"),
     fields: [
       {
         key: "kind",
-        label: "It means",
+        label: t("tools.means"),
         options: teachKinds,
       },
-      { key: "phrase", label: "Phrase" },
+      { key: "phrase", label: t("tools.phrase") },
     ],
   },
 ];
 
-const problems: [string, string][] = [
-  ["broken", "The form or verification link failed"],
-  ["details", "It asks for extra information"],
-  ["retry", "Try again"],
+const problems = (): [string, string][] => [
+  ["broken", t("tools.problem_broken")],
+  ["details", t("tools.problem_details")],
+  ["retry", t("tools.problem_retry")],
 ];
 
 export function requestCommands(r: RequestItem): Command[] {
@@ -167,9 +176,9 @@ export function requestCommands(r: RequestItem): Command[] {
   const list: Command[] = [
     {
       name: "reply",
-      label: "Paste a reply",
-      explain: "Reads a reply from this broker and updates the request.",
-      fields: [{ key: "text", label: "The reply", type: "long" }],
+      label: t("tools.reply"),
+      explain: t("tools.reply_one_help"),
+      fields: [{ key: "text", label: t("tools.reply_text"), type: "long" }],
       preset,
     },
   ];
@@ -177,36 +186,40 @@ export function requestCommands(r: RequestItem): Command[] {
   if (sent)
     list.push({
       name: "outbox_sent",
-      label: "I sent this myself",
-      explain: "Records that you sent this email yourself.",
+      label: t("tools.sent_myself"),
+      explain: t("tools.sent_myself_help"),
       preset: { ids: [sent] },
     });
   if (submit)
     list.push({
       name: "sent",
-      label: "I submitted the form",
-      explain: "Records that you submitted this broker's form.",
+      label: t("board.submitted_form"),
+      explain: t("tools.submitted_help"),
       preset,
     });
   if (noid)
     list.push({
       name: "noid",
-      label: "Form demands ID",
-      explain: "Writes an answer declining to upload identification.",
+      label: t("tools.noid"),
+      explain: t("tools.noid_help"),
       preset,
     });
   if (formproblem.length > 0)
     list.push({
       name: "formproblem",
-      label: formproblem.includes("retry") ? "Resume request" : "Form problem",
-      explain: formproblem.includes("retry")
-        ? "Takes this request off hold."
-        : "Records a problem with this broker's form.",
+      label: t(
+        formproblem.includes("retry") ? "tools.resume" : "tools.form_problem",
+      ),
+      explain: t(
+        formproblem.includes("retry")
+          ? "tools.resume_help"
+          : "tools.form_problem_help",
+      ),
       fields: [
         {
           key: "reason",
-          label: "Problem",
-          options: problems.filter(([id]) => formproblem.includes(id)),
+          label: t("tools.problem"),
+          options: problems().filter(([id]) => formproblem.includes(id)),
         },
       ],
       preset,
@@ -214,13 +227,12 @@ export function requestCommands(r: RequestItem): Command[] {
   list.push(
     {
       name: "their_ref",
-      label: r.their_ref ? "Edit broker reference" : "Add broker reference",
-      explain:
-        "Saves the number this broker gave your request, so later letters can quote it.",
+      label: t(r.their_ref ? "tools.edit_ref" : "tools.add_ref"),
+      explain: t("tools.ref_help"),
       fields: [
         {
           key: "number",
-          label: "Broker reference",
+          label: t("board.broker_reference"),
           value: r.their_ref,
           maxLength: 60,
         },
@@ -230,14 +242,14 @@ export function requestCommands(r: RequestItem): Command[] {
     r.skipped
       ? {
           name: "skip_broker",
-          label: "Stop skipping this broker",
-          explain: `${r.broker} can receive requests again.`,
+          label: t("tools.unskip_one"),
+          explain: t("tools.unskip_help", { name: r.broker }),
           preset: { ref: r.ref, undo: true },
         }
       : {
           name: "skip_broker",
-          label: "Skip this broker",
-          explain: `Stops writing to ${r.broker}. Unsent email for this broker is discarded. Requests already sent stay on record.`,
+          label: t("tools.skip_one"),
+          explain: t("tools.skip_one_help", { name: r.broker }),
           preset: { ref: r.ref, undo: false },
         },
   );
@@ -247,19 +259,18 @@ export function requestCommands(r: RequestItem): Command[] {
 export function checkFormCommand(r: RequestItem): Command {
   return {
     name: "checkform",
-    label: "What will it ask?",
+    label: t("tools.check_form"),
     about: `${r.broker} · ${r.ref}`,
-    explain:
-      "Reads this broker's form and lists what it asks for. Nothing is filled in or sent.",
+    explain: t("tools.check_form_help"),
     preset: { ref: r.ref },
     fields: r.form_help?.alternate
       ? [
           {
             key: "url",
-            label: "Check another page instead",
+            label: t("tools.other_page"),
             optional: true,
             maxLength: 2000,
-            hint: "Leave empty to check the form on record. Checking another page hides your details for this request until you check the recorded form.",
+            hint: t("tools.other_page_help"),
           },
         ]
       : [],
@@ -272,7 +283,7 @@ export function Tools({
 }: Readonly<{ run: (c: Command) => void; teachKinds: [string, string][] }>) {
   return (
     <details className="tools">
-      <summary>Tools</summary>
+      <summary>{t("tools.title")}</summary>
       <div className="buttons">
         {commands(teachKinds).map((c) => (
           <button
@@ -449,9 +460,9 @@ export function CommandDialog({
   }
 
   const warning = result?.warning;
-  let confirmText = "Confirm";
-  if (busy) confirmText = "Working…";
-  else if (warning) confirmText = "I understand, continue";
+  let confirmText = t("app.confirm");
+  if (busy) confirmText = t("app.working");
+  else if (warning) confirmText = t("tools.accept_warning");
   let finished = null;
   if (result?.result)
     finished = (
@@ -501,11 +512,11 @@ export function CommandDialog({
             void submit(false);
           }}
         >
-          Try again
+          {t("app.try_again")}
         </button>
       </>
     ) : (
-      <p role="status">Loading…</p>
+      <p role="status">{t("app.loading_generic")}</p>
     );
   return (
     <Modal
@@ -542,7 +553,7 @@ export function CommandDialog({
           )}
           <div className="buttons dialog-actions">
             <button type="button" disabled={busy} onClick={close}>
-              Cancel
+              {t("app.cancel")}
             </button>
             <button type="submit" className="primary" disabled={busy}>
               {confirmText}

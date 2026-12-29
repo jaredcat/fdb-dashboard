@@ -25,17 +25,23 @@ SECRETS = ("FDB_GMAIL_CLIENT_SECRET", "FDB_GMAIL_ACCESS_TOKEN", "FDB_GRAPH_ACCES
 
 
 class Unavailable(Exception):  # noqa: N818 - reads as the HTTP status
-    def __init__(self, message: str, status: int = 410) -> None:
+    def __init__(self, message: str, status: int = 410, **params: object) -> None:
         super().__init__(message)
         self.status = status
+        self.params = params
+
+    def __str__(self) -> str:
+        from . import i18n
+
+        return i18n.t(super().__str__(), **self.params)
 
     @classmethod
     def invalid(cls) -> Self:
-        return cls("Invalid request.", 400)
+        return cls("error.invalid", 400)
 
     @classmethod
     def not_found(cls) -> Self:
-        return cls("Not found.", 404)
+        return cls("error.not_found", 404)
 
 
 def cookie(headers: Message, name: str) -> str:

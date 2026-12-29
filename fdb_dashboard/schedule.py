@@ -8,20 +8,11 @@ from typing import Any, cast
 
 from fuck_data_brokers import inbound, person, records, storage, tracker
 
-from . import core, demo, digest, mailbox, notify
+from . import core, demo, digest, i18n, mailbox, notify
 from .core import Unavailable
 
 FILE = "schedule.json"
 TIME = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
-WEEKDAYS = (
-    "Monday",
-    "Tuesday",
-    "Wednesday",
-    "Thursday",
-    "Friday",
-    "Saturday",
-    "Sunday",
-)
 EDITABLE = (
     "fdb_enabled",
     "weekday",
@@ -88,7 +79,7 @@ def _int(body: dict[str, Any], name: str, least: int, most: int) -> int:
 def _time(body: dict[str, Any], name: str) -> str:
     value = body.get(name)
     if not isinstance(value, str) or not TIME.fullmatch(value):
-        raise Unavailable("Use a 24-hour time such as 09:00.", 400)
+        raise Unavailable("schedule.time", 400)
     return value
 
 
@@ -221,11 +212,13 @@ def view_data(data: dict[str, Any], *, scheduled: bool) -> dict[str, Any]:
                 now,
                 data.get("since"),
             )
-    zone = now.tzname() or "local time"
+    zone = now.tzname() or i18n.t("schedule.local_time")
+    shown = {key: data[key] for key in DEFAULTS}
+    shown["last_error"] = i18n.display(str(shown.get("last_error") or ""))
     return {
-        **{key: data[key] for key in DEFAULTS},
+        **shown,
         "timezone": zone,
-        "weekdays": list(WEEKDAYS),
+        "weekdays": [i18n.t(f"weekday.{index}") for index in range(7)],
         "next_fdb": next_fdb,
         "next_digest": next_digest,
         "scheduled": scheduled,
@@ -251,7 +244,7 @@ def peek(home: str) -> dict[str, Any]:
         "next_digest": shown["next_digest"],
         "last_fdb_run": shown["last_fdb_run"],
         "last_digest": shown["last_digest"],
-        "last_error": shown["last_error"],
+        "last_error": i18n.display(str(shown["last_error"] or "")),
         "timezone": shown["timezone"],
     }
 
@@ -265,7 +258,7 @@ def summary() -> dict[str, Any]:
         "next_digest": shown["next_digest"],
         "last_fdb_run": shown["last_fdb_run"],
         "last_digest": shown["last_digest"],
-        "last_error": shown["last_error"],
+        "last_error": i18n.display(str(shown["last_error"] or "")),
         "timezone": shown["timezone"],
     }
 
@@ -288,12 +281,10 @@ def run_fdb() -> None:
         storage.save(state)
         if data.get("auto_send"):
             if demo.active():
-                raise Unavailable("The demo never sends email.", 400)
+                raise Unavailable("schedule.demo_send", 400)
             profile = state["profile"]
             if not mailbox.ready_to_send(profile):
-                issues.append(
-                    "Queued mail was not sent because the mailbox is not connected for sending."
-                )
+                issues.append(i18n.t("schedule.send_skipped"))
                 failed = True
             else:
                 allow_new = not tracker.needs_letters_warning(state)
@@ -311,7 +302,7 @@ def run_fdb() -> None:
             digest.save(scanned)
             notify.after_scan(state, scanned)
         except Exception as error:  # noqa: BLE001 - the routine already finished
-            mailbox_issue = f"The mailbox was not scanned: {digest.clean(error)}"
+            mailbox_issue = i18n.t("schedule.scan_failed", error=digest.clean(error))
             issues.append(mailbox_issue)
             notify.mailbox_failed(mailbox_issue)
     except Exception as error:  # noqa: BLE001 - keep the weekly slot from retrying every minute
@@ -326,9 +317,7 @@ def run_fdb() -> None:
     collected: list[dict[str, Any]] = []
     digest.build(storage.load(), digest.load(), structured=collected)
     actions = sum(1 for item in collected if not item.get("dismissed"))
-    notify.run_summary(
-        f"Prepared {queued} letter(s) waiting to send. {actions} action(s) need attention."
-    )
+    notify.run_summary(i18n.t("notify.letters_prepared", letters=queued, count=actions))
 
 
 def run_digest() -> None:
@@ -343,15 +332,13 @@ def run_digest() -> None:
         storage.save(state)
         notify.mailbox_ok()
     except Exception as error:  # noqa: BLE001 - report it in the digest
-        message = (
-            f"Your mailbox was not read: {digest.clean(error)}. "
-            f"If sign-in expired, run: {digest.CLI} connect-gmail"
-        )
+        message = i18n.t("schedule.unread", error=digest.clean(error), cli=digest.CLI)
         issues.append(message)
         notify.mailbox_failed(message)
     pending = digest.load().get("pending_run_issues", [])
     if not issues:
-        pending = [item for item in pending if not item.startswith("Your mailbox was not read:")]
+        prefix = i18n.t("schedule.unread", error="", cli=digest.CLI).split(":", 1)[0]
+        pending = [item for item in pending if not item.startswith(prefix)]
     issues = list(dict.fromkeys([*pending, *issues]))
     error = ""
     try:
@@ -363,11 +350,11 @@ def run_digest() -> None:
         collected: list[dict[str, Any]] = []
         digest.build(storage.load(), stored, structured=collected)
         actions = sum(1 for item in collected if not item.get("dismissed"))
-        notify.run_summary(f"The weekly digest was sent. {actions} action(s) need attention.")
+        notify.run_summary(i18n.t("notify.digest_sent", count=actions))
     except Exception as problem:  # noqa: BLE001 - tell this person their digest failed
         print(f"Could not send the weekly digest: {digest.clean(problem)}")
         error = digest.clean(problem) or type(problem).__name__
-        notify.job_failed(f"Could not send the weekly digest: {error}")
+        notify.job_failed(i18n.t("schedule.digest_failed", error=error))
     _record(
         last_digest=datetime.datetime.now().timestamp(),
         last_error=error or " ".join(issues),
@@ -378,13 +365,14 @@ def tick() -> None:
     """Run this person's due jobs. Missing schedule.json means nothing is scheduled."""
     if demo.active() or not exists():
         return
-    data = load()
-    state = storage.load()
-    if not state.get("profile"):
-        return
-    now = _now()
-    if fdb_due(data, now):
-        run_fdb()
+    with i18n.person_locale():
         data = load()
-    if digest_due(data, now):
-        run_digest()
+        state = storage.load()
+        if not state.get("profile"):
+            return
+        now = _now()
+        if fdb_due(data, now):
+            run_fdb()
+            data = load()
+        if digest_due(data, now):
+            run_digest()

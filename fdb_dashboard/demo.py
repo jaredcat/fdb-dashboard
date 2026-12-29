@@ -8,7 +8,7 @@ from typing import Any
 
 from fuck_data_brokers import storage
 
-from . import core
+from . import core, i18n
 
 REGISTRY, REPORT = "Demo registry", "Demo report"
 PRIVACY = "/privacy"
@@ -43,7 +43,10 @@ def email_view(profile: dict[str, Any], item: dict[str, Any]) -> dict[str, Any]:
     return {
         "view": True,
         "title": item.get("subject", ""),
-        "details": [["From", item.get("sender", "")], ["To", profile["email"]]],
+        "details": [
+            [i18n.t("action.from"), item.get("sender", "")],
+            [i18n.t("action.to"), profile["email"]],
+        ],
         "email_text": TEXTS.get(
             item.get("kind", ""), "Thank you. We received your message and are reviewing it."
         ),

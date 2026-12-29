@@ -12,7 +12,7 @@ from typing import Any
 
 from fuck_data_brokers import errors, inbound, storage
 
-from . import config, core, demo, digest, model, notify, server
+from . import config, core, demo, digest, i18n, model, notify, server
 
 
 def parser() -> argparse.ArgumentParser:
@@ -66,7 +66,7 @@ def homes(args: argparse.Namespace, several: bool = False) -> list[tuple[str, st
 
 
 def scheduled_digest() -> int:
-    with core.person():
+    with core.person(), i18n.person_locale():
         state = storage.load()
         if not state.get("profile"):
             print("Skipping scheduled digest until the profile is configured.")
@@ -78,21 +78,19 @@ def scheduled_digest() -> int:
             storage.save(state)
             notify.mailbox_ok()
         except Exception as error:  # noqa: BLE001 - report it in the digest
-            message = (
-                f"Your mailbox was not read: {digest.clean(error)}. "
-                f"If sign-in expired, run: {config.cli_name()} connect-gmail"
-            )
+            message = i18n.t("schedule.unread", error=digest.clean(error), cli=config.cli_name())
             issues.append(message)
             notify.mailbox_failed(message)
         pending = digest.load().get("pending_run_issues", [])
         if not issues:
-            pending = [i for i in pending if not i.startswith("Your mailbox was not read:")]
+            prefix = i18n.t("schedule.unread", error="", cli=config.cli_name()).split(":", 1)[0]
+            pending = [i for i in pending if not i.startswith(prefix)]
         issues = list(dict.fromkeys([*pending, *issues]))
         try:
             digest.run(send=True, issues=issues)
         except Exception as error:  # noqa: BLE001 - tell this person their digest failed
             print(f"Could not send the weekly digest: {digest.clean(error)}")
-            notify.job_failed(f"Could not send the weekly digest: {digest.clean(error)}")
+            notify.job_failed(i18n.t("schedule.digest_failed", error=digest.clean(error)))
             return 1
         data = digest.load()
         data.pop("pending_run_issues", None)
@@ -101,7 +99,7 @@ def scheduled_digest() -> int:
         collected: list[dict[str, Any]] = []
         digest.build(storage.load(), data, structured=collected)
         actions = sum(1 for item in collected if not item.get("dismissed"))
-        notify.run_summary(f"The weekly digest was sent. {actions} action(s) need attention.")
+        notify.run_summary(i18n.t("notify.digest_sent", count=actions))
         return 1 if issues else 0
 
 

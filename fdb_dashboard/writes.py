@@ -8,7 +8,7 @@ from typing import Any, cast
 
 from fuck_data_brokers import commands, errors, replies, roster, storage, tracker
 
-from . import brokers, core, demo, outbox, results
+from . import brokers, core, demo, i18n, outbox, results
 from .core import Unavailable
 
 # name: {argument: (type, default)}; a default of None means required.
@@ -72,13 +72,13 @@ def _argument(key: str, kind: type, default: Any, value: Any) -> Any:
     elif valid and default is None:
         valid = bool(value.strip())
     if not valid:
-        raise Unavailable(f"A valid {key} is required.", 400)
+        raise Unavailable("tools.need_arg", 400, field=key)
     return value
 
 
 def _arguments(name: str, given: object) -> dict[str, Any]:
     if name not in COMMANDS or not isinstance(given, dict):
-        raise Unavailable("Unknown action.", 400)
+        raise Unavailable("tools.unknown", 400)
     spec = COMMANDS[name]
     values = cast("dict[str, Any]", given)
     if set(values) - set(spec):
@@ -88,46 +88,46 @@ def _arguments(name: str, given: object) -> dict[str, Any]:
         for key, (kind, default) in spec.items()
     }
     if "limit" in result and not 1 <= result["limit"] <= 100:
-        raise Unavailable("The limit must be between 1 and 100.", 400)
+        raise Unavailable("tools.limit_range", 400)
     if name == "letters" and result["everything"] and not result["match"].strip():
-        raise Unavailable("Name the platform to ask for everything, account included.", 400)
+        raise Unavailable("tools.need_platform", 400)
     if name == "reply" and len(result["text"]) > REPLY_LIMIT:
-        raise Unavailable("The reply is too long. Paste up to 100,000 characters.", 400)
+        raise Unavailable("tools.reply_long", 400)
     return result
 
 
 def _outbox_sent(state: dict[str, Any], args: dict[str, Any]) -> str:
     done = outbox.mark_sent(state, args["ids"])
-    return f"Recorded {len(done)} email{'s' * (len(done) != 1)} as sent."
+    return i18n.t("tools.recorded_sent", count=len(done))
 
 
 def _their_ref(state: dict[str, Any], args: dict[str, Any]) -> str:
     tracker.set_their_ref(state, args["ref"], args["number"])
-    return "Saved the broker's reference."
+    return i18n.t("tools.saved_ref")
 
 
 def _skip_broker(state: dict[str, Any], args: dict[str, Any]) -> str:
     request = state["requests"].get(args["ref"])
     if not request:
-        raise errors.Oops("That request is no longer on record.")
+        raise errors.Oops(i18n.t("tools.request_gone"))
     broker = state["brokers"].get(request["broker"], {}).get("name", request["broker"])
     outbox.skip(state, request["broker"], args["undo"])
-    return ("No longer skipping " if args["undo"] else "Skipping ") + broker + "."
+    return i18n.t("tools.unskipping" if args["undo"] else "tools.skipping", name=broker)
 
 
 def _add_broker(state: dict[str, Any], args: dict[str, Any]) -> str:
     roster.add_broker(state, args["name"], args["email"], args["website"])
-    return "Broker added."
+    return i18n.t("tools.broker_added")
 
 
 def _teach(state: dict[str, Any], args: dict[str, Any]) -> str:
     replies.teach(state, args["kind"], args["phrase"])
-    return "Learned."
+    return i18n.t("tools.learned")
 
 
 # Commands whose outcome is printed. A returned message is printed for them.
 PRINTED: dict[str, Callable[[dict[str, Any], dict[str, Any]], object]] = {
-    "sent": lambda s, a: tracker.record_sent(s, [a["ref"]]) or "Recorded.",
+    "sent": lambda s, a: tracker.record_sent(s, [a["ref"]]) or i18n.t("tools.recorded"),
     "outbox_sent": _outbox_sent,
     "outbox_leave": lambda s, a: outbox.leave_out(s, a["id"]),
     "their_ref": _their_ref,
@@ -154,9 +154,9 @@ def _check_demo(name: str, args: dict[str, Any]) -> None:
     if not demo.active():
         return
     if name == "send" or args.get("send"):
-        raise Unavailable("The demo never sends email.", 400)
+        raise Unavailable("schedule.demo_send", 400)
     if name in ("refresh_brokers", "checkform"):
-        raise Unavailable("The demo never downloads the broker list or reads broker forms.", 400)
+        raise Unavailable("tools.demo_forms", 400)
 
 
 def _needs_warning(name: str, state: dict[str, Any], args: dict[str, Any]) -> bool:
@@ -177,14 +177,12 @@ def _unmatched_reply(state: dict[str, Any], text: str) -> dict[str, Any]:
     if not choices:
         return {
             "ok": False,
-            "message": "There are no sent requests to match this reply to.",
+            "message": i18n.t("tools.no_match"),
         }
     likely = bool(replies.maybe_refs(state, text))
     return {
         "ok": False,
-        "message": "Which request is this reply about?"
-        if likely
-        else "No matching request was found. Choose the request this reply is about.",
+        "message": i18n.t("tools.which_request") if likely else i18n.t("tools.choose_request"),
         "matches": choices,
     }
 
@@ -193,13 +191,13 @@ def run(body: dict[str, Any]) -> dict[str, Any]:
     name = str(body.get("command"))
     args = _arguments(name, body.get("args", {}))
     if body.get("confirm") is not True:
-        raise Unavailable("Confirm this action first.", 400)
+        raise Unavailable("tools.confirm_first", 400)
     _check_demo(name, args)
     output = io.StringIO()
     with core.person():
         state = storage.load()
         if not state.get("profile"):
-            raise Unavailable("This profile has not been set up.", 404)
+            raise Unavailable("error.not_setup", 404)
         if _needs_warning(name, state, args):
             return {"ok": False, "warning": tracker.LETTERS_WARNING, "message": ""}
         if (
@@ -231,4 +229,7 @@ def run(body: dict[str, Any]) -> dict[str, Any]:
     if found:
         ok = found.pop("ok", True)
         return {"ok": ok, "message": found.pop("message"), "result": found}
-    return {"ok": code == 0, "message": results.plain(output.getvalue().strip()) or "Done."}
+    return {
+        "ok": code == 0,
+        "message": results.plain(output.getvalue().strip()) or i18n.t("tools.done"),
+    }

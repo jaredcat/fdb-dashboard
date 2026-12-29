@@ -27,7 +27,7 @@ USERNAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@+-]{0,63}")
 GMAIL_ID = re.compile(r"[A-Za-z0-9._-]+\.apps\.googleusercontent\.com")
 GRAPH_ID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 VARIABLES = {"gmail": "FDB_GMAIL_CLIENT_ID", "graph": "FDB_GRAPH_CLIENT_ID"}
-USED = "This invite link has expired or was already used. Ask for a new one."
+USED = "admin.invite_used"
 
 
 def _environment(provider: str) -> str:
@@ -42,9 +42,7 @@ def _changing(server: "Server") -> Generator[None]:
             yield
         except (OSError, ValueError) as error:
             print(f"Changing the configuration failed: {error}", flush=True)
-            raise Unavailable(
-                "The configuration could not be read or saved. Check the server log.", 500
-            ) from None
+            raise Unavailable("admin.config", 500) from None
 
 
 def _only(body: dict[str, Any], *names: str) -> None:
@@ -69,7 +67,7 @@ def _names(body: dict[str, Any], name: str) -> list[str]:
             raise Unavailable.invalid()
         found.append(item.strip())
     if "*" in found:
-        raise Unavailable("Name each user or group. * is not accepted here.", 400)
+        raise Unavailable("admin.star", 400)
     return list(dict.fromkeys(found))
 
 
@@ -77,12 +75,11 @@ def _account(body: dict[str, Any]) -> tuple[str, str]:
     username, password = _text(body, "username"), body.get("password")
     if not USERNAME.fullmatch(username):
         raise Unavailable(
-            "Use up to 64 letters, numbers and . _ @ + - for the username, "
-            "starting with a letter or number.",
+            "admin.username",
             400,
         )
     if not isinstance(password, str) or not 12 <= len(password) <= 1000:
-        raise Unavailable("Choose a password of at least 12 characters.", 400)
+        raise Unavailable("admin.password", 400)
     return username, password
 
 
@@ -92,10 +89,10 @@ def bootstrap(server: "Server", body: dict[str, Any]) -> tuple[str, dict[str, An
     auth = server.auth
     with _changing(server):
         if not auth.setup_code:
-            raise Unavailable("This dashboard is already set up. Sign in instead.", 409)
+            raise Unavailable("admin.already_setup", 409)
         code = _text(body, "code")
         if not hmac.compare_digest(code.encode(), auth.setup_code.encode()):
-            raise Unavailable("That setup code is not right. Copy it from the server log.", 403)
+            raise Unavailable("admin.setup_code", 403)
         username, password = _account(body)
         # Recorded first, so an interrupted setup can simply be repeated.
         instance = config.read(config.INSTANCE)
@@ -153,10 +150,7 @@ def _new_home(slug: str) -> tuple[Path, bool]:
     except FileExistsError:
         # Data that is already there belongs to someone; never hand it to a new person.
         if home.is_symlink() or not home.is_dir() or any(home.iterdir()):
-            raise Unavailable(
-                f"The data directory already has something named {slug}. Choose another address.",
-                409,
-            ) from None
+            raise Unavailable("admin.home_taken", 409, slug=slug) from None
         home.chmod(0o700)
         return home, False
     return home, True
@@ -167,24 +161,23 @@ def create(server: "Server", body: dict[str, Any], user: str) -> dict[str, Any]:
     slug, name = _text(body, "slug"), _text(body, "name")
     users, groups = _names(body, "users"), _names(body, "groups")
     if not name:
-        raise Unavailable("Enter a name.", 400)
+        raise Unavailable("admin.name", 400)
     if not config.SLUG.fullmatch(slug):
         raise Unavailable(
-            "Use lowercase letters, numbers, - and _ for the address, "
-            "starting with a letter or number.",
+            "admin.slug",
             400,
         )
     if slug in config.RESERVED | config.PAGES:
-        raise Unavailable("The dashboard uses that address itself. Choose another.", 400)
+        raise Unavailable("admin.reserved", 400)
     if server.auth.mode == "password":
         if groups or not set(users) <= {user}:
-            raise Unavailable("Invite other people with a link instead.", 400)
+            raise Unavailable("admin.invite_instead", 400)
     elif not users and not groups:
-        raise Unavailable("Enter at least one username or group.", 400)
+        raise Unavailable("admin.need_access", 400)
     with _changing(server):
         saved = config.read(config.PEOPLE)
         if slug in saved or slug in server.people:
-            raise Unavailable("Someone already has that address. Choose another.", 409)
+            raise Unavailable("admin.slug_taken", 409)
         home, created = _new_home(slug)
         entry = {"name": name, "home": str(home), "users": users, "groups": groups}
         try:
@@ -203,21 +196,17 @@ def update(server: "Server", body: dict[str, Any]) -> dict[str, Any]:
     users, groups = _names(body, "users"), _names(body, "groups")
     if server.auth.mode == "password":
         if groups:
-            raise Unavailable("Groups are used with single sign-on or a proxy.", 400)
+            raise Unavailable("admin.groups_mode", 400)
         for name in users:
             if not USERNAME.fullmatch(name):
-                raise Unavailable(
-                    "Use up to 64 letters, numbers and . _ @ + - for the username, "
-                    "starting with a letter or number.",
-                    400,
-                )
+                raise Unavailable("admin.username", 400)
     elif not users and not groups:
-        raise Unavailable("Enter at least one username or group.", 400)
+        raise Unavailable("admin.need_access", 400)
     with _changing(server):
         saved = config.read(config.PEOPLE)
         entry = saved.get(slug)
         if slug not in server.people or not isinstance(entry, dict):
-            raise Unavailable("That person does not exist.", 404)
+            raise Unavailable("admin.missing_person", 404)
         next_entry: dict[str, Any] = {**entry, "users": users}
         if server.auth.mode != "password":
             next_entry["groups"] = groups
@@ -237,16 +226,12 @@ def _save_people(server: "Server", saved: dict[str, Any]) -> None:
 def _check_invitable(server: "Server", slug: str) -> None:
     person = server.people.get(slug)
     if not person:
-        raise Unavailable("That person does not exist.", 404)
+        raise Unavailable("admin.missing_person", 404)
     if _has_login(server, person):
-        raise Unavailable("Someone can already sign in to this dashboard.", 409)
+        raise Unavailable("admin.already_user", 409)
     for other in server.people.values():
         if "*" in other["users"]:
-            raise Unavailable(
-                f"{other['name']}'s dashboard is open to everyone who signs in. "
-                "List its users on the Admin page before inviting anyone.",
-                409,
-            )
+            raise Unavailable("admin.open_dashboard", 409, name=other["name"])
 
 
 def invite(server: "Server", body: dict[str, Any]) -> dict[str, Any]:
@@ -254,7 +239,7 @@ def invite(server: "Server", body: dict[str, Any]) -> dict[str, Any]:
     _only(body, "slug")
     slug = _text(body, "slug")
     if server.auth.mode != "password":
-        raise Unavailable("Your sign-in provider manages accounts, so invites are off.", 400)
+        raise Unavailable("admin.invites_off", 400)
     with _changing(server):
         _check_invitable(server, slug)
         token = secrets.token_urlsafe(32)
@@ -272,7 +257,7 @@ def _check_new_username(server: "Server", username: str, slug: str) -> None:
         if other != slug:
             taken.update(person["users"])
     if username.casefold() in {name.casefold() for name in taken}:
-        raise Unavailable("That username is taken. Choose another.", 409)
+        raise Unavailable("admin.username_taken", 409)
 
 
 def invitation(server: "Server", body: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
@@ -329,7 +314,7 @@ def save_oauth_client(server: "Server", body: dict[str, Any], base: str) -> dict
     if provider not in VARIABLES:
         raise Unavailable.invalid()
     if _environment(provider):
-        raise Unavailable("This client is set by the server's environment.", 409)
+        raise Unavailable("admin.client_managed", 409)
     with _changing(server):
         instance = config.read(config.INSTANCE)
         clients: dict[str, Any] = dict(instance.get("oauth", {}))
@@ -345,19 +330,19 @@ def save_oauth_client(server: "Server", body: dict[str, Any], base: str) -> dict
 
 def _gmail_client(client_id: str, secret: str, old: dict[str, Any]) -> dict[str, Any]:
     if not GMAIL_ID.fullmatch(client_id):
-        raise Unavailable("A Google client ID ends in .apps.googleusercontent.com.", 400)
+        raise Unavailable("admin.gmail_id", 400)
     if not secret and old.get("client_id") == client_id:
         secret = old["client_secret"]
     if not secret:
-        raise Unavailable("Enter the client secret.", 400)
+        raise Unavailable("admin.client_secret", 400)
     return {"client_id": client_id, "client_secret": secret}
 
 
 def _graph_client(client_id: str, tenant: str) -> dict[str, str]:
     if not GRAPH_ID.fullmatch(client_id):
-        raise Unavailable("Enter the Application (client) ID from Microsoft Entra.", 400)
+        raise Unavailable("admin.graph_id", 400)
     if tenant and not mailsetup.TENANT.fullmatch(tenant):
-        raise Unavailable("Enter a tenant ID or domain, or leave it empty.", 400)
+        raise Unavailable("admin.tenant", 400)
     return {"client_id": client_id, "tenant": tenant or "common"}
 
 
@@ -405,28 +390,26 @@ def _url(value: str, *, local_http: bool) -> str:
     local = host in ("localhost", "127.0.0.1", "::1")
     if parsed.scheme == "https" or (local_http and parsed.scheme == "http" and local):
         if parsed.path not in ("", "/") or parsed.query or parsed.fragment or parsed.username:
-            raise Unavailable(
-                "Enter a site address with no path, such as https://dashboard.example.com.", 400
-            )
+            raise Unavailable("admin.url_path", 400)
         return f"{parsed.scheme}://{parsed.netloc}"
-    raise Unavailable("Use an HTTPS address, or HTTP on this computer.", 400)
+    raise Unavailable("admin.url_https", 400)
 
 
 def _notify_fields(body: dict[str, Any]) -> tuple[str, str, str, str, dict[str, bool]]:
     transport = _text(body, "notify_transport", 20)
     if transport not in notify.TRANSPORTS:
-        raise Unavailable("Choose ntfy, Gotify, a webhook, or leave notifications off.", 400)
+        raise Unavailable("notify.transport", 400)
     webhook = transport == "webhook"
     url = notify.check_url(_text(body, "notify_url", 500), webhook=webhook)
     topic = _text(body, "notify_topic", 200)
     token = _text(body, "notify_token", 500)
     events = notify.check_events({"events": body.get("notify_events", {})}, notify.OPERATOR_EVENTS)
     if transport == "ntfy" and (not url or not topic):
-        raise Unavailable("Enter the ntfy server and topic.", 400)
+        raise Unavailable("notify.ntfy", 400)
     if transport == "gotify" and not url:
-        raise Unavailable("Enter the Gotify server address.", 400)
+        raise Unavailable("notify.gotify", 400)
     if transport == "webhook" and not url:
-        raise Unavailable("Enter the webhook address.", 400)
+        raise Unavailable("notify.webhook", 400)
     if not transport:
         url, topic, token = "", "", ""
     return transport, url, topic, token, events
@@ -449,7 +432,7 @@ def save_settings(server: "Server", body: dict[str, Any]) -> dict[str, Any]:
     refresh = body.get("refresh_seconds")
     private = body.get("allow_private_mail")
     if type(refresh) is not int or refresh < 0 or refresh > 86400:
-        raise Unavailable("Mailbox checks must be between 0 and 86400 seconds.", 400)
+        raise Unavailable("admin.refresh", 400)
     if not isinstance(private, bool):
         raise Unavailable.invalid()
     managed = {
@@ -474,7 +457,7 @@ def save_settings(server: "Server", body: dict[str, Any]) -> dict[str, Any]:
                 elif key == "allow_private_mail":
                     current = config.allow_private_mail()
                 if key != "notify_token" and value != current:
-                    raise Unavailable("This setting is set by the server's environment.", 409)
+                    raise Unavailable("admin.setting_managed", 409)
                 continue
             if key == "notify_token":
                 if value:
@@ -490,7 +473,7 @@ def save_settings(server: "Server", body: dict[str, Any]) -> dict[str, Any]:
 
 def person_schedule(server: "Server", slug: str) -> dict[str, Any]:
     if slug not in server.people:
-        raise Unavailable("That person does not exist.", 404)
+        raise Unavailable("admin.missing_person", 404)
     return cast(dict[str, Any], server.run_for(slug, schedule.view, missing=schedule.blank))
 
 
@@ -498,7 +481,7 @@ def save_person_schedule(server: "Server", body: dict[str, Any]) -> dict[str, An
     slug = _text(body, "slug")
     rest = {key: value for key, value in body.items() if key != "slug"}
     if slug not in server.people:
-        raise Unavailable("That person does not exist.", 404)
+        raise Unavailable("admin.missing_person", 404)
     return cast(
         dict[str, Any],
         server.run_for(slug, lambda: schedule.save_settings(rest, auto_send=False)),

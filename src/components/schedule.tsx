@@ -1,22 +1,13 @@
 import React, { useEffect, useState } from "react";
 
 import { api, ApiError } from "../lib/api";
+import { formatDate, t, useLocale } from "../lib/i18n";
 import type { PersonSchedule } from "../lib/types";
 import { Modal } from "./modal";
 
-const days = [
-  "Monday",
-  "Tuesday",
-  "Wednesday",
-  "Thursday",
-  "Friday",
-  "Saturday",
-  "Sunday",
-];
-
 export function when(seconds: number | null, timezone: string) {
-  if (!seconds) return "Not scheduled";
-  return `${new Date(seconds * 1000).toLocaleString(undefined, {
+  if (!seconds) return t("schedule.not_scheduled");
+  return `${formatDate(new Date(seconds * 1000), {
     weekday: "long",
     month: "short",
     day: "numeric",
@@ -39,6 +30,10 @@ function payload(values: PersonSchedule, canAutoSend: boolean) {
   };
 }
 
+function weekdays() {
+  return [0, 1, 2, 3, 4, 5, 6].map((index) => t(`weekday.${String(index)}`));
+}
+
 export function ScheduleForm({
   initial,
   canAutoSend,
@@ -54,6 +49,7 @@ export function ScheduleForm({
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const isLocked = busy || saving;
+  const days = weekdays();
 
   useEffect(() => {
     setValues(initial);
@@ -94,16 +90,12 @@ export function ScheduleForm({
               set("fdb_enabled", event.target.checked);
             }}
           />
-          <strong>Run FDB every week</strong>
-          <span className="muted">
-            Refreshes the broker list, writes due letters and reminders, and
-            reads the mailbox. Letters stay in the Outbox unless automatic
-            sending is on.
-          </span>
+          <strong>{t("schedule.weekly")}</strong>
+          <span className="muted">{t("schedule.weekly_help")}</span>
         </label>
         <div className="profile-grid">
           <label className="field">
-            <span>Day</span>
+            <span>{t("schedule.day")}</span>
             <select
               name="fdb-weekday"
               value={values.weekday}
@@ -119,7 +111,7 @@ export function ScheduleForm({
             </select>
           </label>
           <label className="field">
-            <span>Time</span>
+            <span>{t("schedule.time_label")}</span>
             <input
               required
               type="time"
@@ -129,11 +121,13 @@ export function ScheduleForm({
                 set("time", event.target.value);
               }}
             />
-            <small className="muted">Server time: {values.timezone}</small>
+            <small className="muted">
+              {t("schedule.server_time", { zone: values.timezone })}
+            </small>
           </label>
         </div>
         <label className="field">
-          <span>Most new letters each run</span>
+          <span>{t("schedule.limit")}</span>
           <input
             required
             type="number"
@@ -155,18 +149,13 @@ export function ScheduleForm({
                 set("auto_send", event.target.checked);
               }}
             />
-            <strong>Send queued mail on the weekly run</strong>
-            <span className="muted">
-              Sends real email from this mailbox to brokers. This cannot be
-              undone. Leave this off to review letters in the Outbox first.
-            </span>
+            <strong>{t("schedule.auto_send")}</strong>
+            <span className="muted">{t("schedule.auto_send_help")}</span>
           </label>
         )}
         {!canAutoSend && (
           <p className="muted">
-            Automatic sending is{" "}
-            {values.auto_send ? "on for this person" : "off"}. Only they can
-            change it, because letters go out in their name.
+            {t(values.auto_send ? "schedule.auto_on" : "schedule.auto_off")}
           </p>
         )}
         <label className="policy choices">
@@ -177,16 +166,18 @@ export function ScheduleForm({
               set("digest_enabled", event.target.checked);
             }}
           />
-          <strong>Email a weekly digest</strong>
+          <strong>{t("schedule.digest")}</strong>
           <span className="muted">
-            {values.fdb_enabled
-              ? "Sends the digest after the weekly FDB run, so replies have time to arrive."
-              : "Sends the digest on its own weekly time while FDB is not scheduled."}
+            {t(
+              values.fdb_enabled
+                ? "schedule.digest_after"
+                : "schedule.digest_own",
+            )}
           </span>
         </label>
         {values.digest_enabled && values.fdb_enabled && (
           <label className="field">
-            <span>Hours after the FDB run</span>
+            <span>{t("schedule.delay")}</span>
             <input
               required
               type="number"
@@ -198,15 +189,13 @@ export function ScheduleForm({
                 set("digest_delay_hours", Number(event.target.value));
               }}
             />
-            <small className="muted">
-              48 hours is the usual wait for the first broker replies.
-            </small>
+            <small className="muted">{t("schedule.delay_help")}</small>
           </label>
         )}
         {values.digest_enabled && !values.fdb_enabled && (
           <div className="profile-grid">
             <label className="field">
-              <span>Digest day</span>
+              <span>{t("schedule.digest_day")}</span>
               <select
                 name="digest-weekday"
                 value={values.digest_weekday}
@@ -222,7 +211,7 @@ export function ScheduleForm({
               </select>
             </label>
             <label className="field">
-              <span>Digest time</span>
+              <span>{t("schedule.digest_time")}</span>
               <input
                 required
                 type="time"
@@ -238,27 +227,27 @@ export function ScheduleForm({
       </fieldset>
       <dl className="schedule-status">
         <div>
-          <dt>Next FDB run</dt>
+          <dt>{t("schedule.next_fdb")}</dt>
           <dd>{when(values.next_fdb, values.timezone)}</dd>
         </div>
         <div>
-          <dt>Next digest</dt>
+          <dt>{t("schedule.next_digest")}</dt>
           <dd>{when(values.next_digest, values.timezone)}</dd>
         </div>
         <div>
-          <dt>Last FDB run</dt>
+          <dt>{t("schedule.last_fdb")}</dt>
           <dd>
             {values.last_fdb_run
               ? when(values.last_fdb_run, values.timezone)
-              : "Has not run yet"}
+              : t("schedule.not_run")}
           </dd>
         </div>
         <div>
-          <dt>Last digest</dt>
+          <dt>{t("schedule.last_digest")}</dt>
           <dd>
             {values.last_digest
               ? when(values.last_digest, values.timezone)
-              : "Has not been sent yet"}
+              : t("schedule.not_sent")}
           </dd>
         </div>
       </dl>
@@ -273,7 +262,7 @@ export function ScheduleForm({
         </p>
       )}
       <button type="submit" className="primary" disabled={isLocked}>
-        {saving ? "Saving…" : "Save schedule"}
+        {t(saving ? "app.saving" : "schedule.save")}
       </button>
     </form>
   );
@@ -286,6 +275,7 @@ export function ScheduleSettings({
   const [schedule, setSchedule] = useState<PersonSchedule | null>(null);
   const [loadError, setLoadError] = useState("");
   const [attempt, setAttempt] = useState(0);
+  const active = useLocale();
 
   useEffect(() => {
     let isCurrent = true;
@@ -305,7 +295,7 @@ export function ScheduleSettings({
     return () => {
       isCurrent = false;
     };
-  }, [base, attempt, expired]);
+  }, [base, attempt, expired, active]);
 
   if (loadError)
     return (
@@ -317,29 +307,26 @@ export function ScheduleSettings({
             setAttempt((n) => n + 1);
           }}
         >
-          Try again
+          {t("app.try_again")}
         </button>
       </div>
     );
   if (!schedule)
     return (
       <p className="mailbox" role="status">
-        Loading schedule…
+        {t("schedule.loading")}
       </p>
     );
 
   return (
     <section className="panel profile mailbox" aria-labelledby="schedule-title">
       <div className="mailbox-head">
-        <h2 id="schedule-title">Weekly run</h2>
+        <h2 id="schedule-title">{t("schedule.title")}</h2>
         <span className={"badge" + (schedule.fdb_enabled ? " badge-done" : "")}>
-          {schedule.fdb_enabled ? "On" : "Off"}
+          {t(schedule.fdb_enabled ? "schedule.on" : "schedule.off")}
         </span>
       </div>
-      <p className="muted">
-        Choose when this dashboard runs FDB. Nothing is scheduled until you turn
-        the weekly run on and save.
-      </p>
+      <p className="muted">{t("schedule.intro")}</p>
       <ScheduleForm
         initial={schedule}
         canAutoSend
@@ -359,6 +346,7 @@ export function ScheduleDialog({
 }: Readonly<{ name: string; slug: string; close: () => void }>) {
   const [schedule, setSchedule] = useState<PersonSchedule | null>(null);
   const [error, setError] = useState("");
+  const active = useLocale();
 
   useEffect(() => {
     let isCurrent = true;
@@ -376,16 +364,16 @@ export function ScheduleDialog({
     return () => {
       isCurrent = false;
     };
-  }, [slug]);
+  }, [slug, active]);
 
   return (
-    <Modal title={`When ${name}'s dashboard runs`} close={close}>
+    <Modal title={t("schedule.when", { name })} close={close}>
       {error && (
         <p className="error" role="alert">
           {error}
         </p>
       )}
-      {!schedule && !error && <p role="status">Loading schedule…</p>}
+      {!schedule && !error && <p role="status">{t("schedule.loading")}</p>}
       {schedule && (
         <ScheduleForm
           initial={schedule}

@@ -7,14 +7,16 @@ from typing import Any, cast
 
 from fuck_data_brokers import tracker
 
+from . import i18n
+
 ORDER = (
-    "Waiting on broker",
-    "Needs action",
-    "Deleted",
-    "No record found",
-    "Suppressed; deletion unconfirmed",
-    "Dismissed or stopped",
-    "Drafts",
+    "digest.waiting",
+    "digest.needs_action",
+    "digest.deleted",
+    "digest.no_record",
+    "digest.suppressed",
+    "digest.stopped",
+    "digest.drafts_group",
 )
 
 
@@ -33,12 +35,12 @@ STATES = {
 
 def _group(state: dict[str, Any], request: dict[str, Any]) -> str:
     if request["state"] in ("done", "no_record", "suppressed"):
-        return STATES[request["state"]]
+        return i18n.t(STATES[request["state"]])
     if request["broker"] in state.get("skip", ()):
-        return ORDER[5]
+        return i18n.t(ORDER[5])
     if request["state"] == "draft" and request.get("via") == "form":
-        return ORDER[1]
-    return STATES.get(request["state"], ORDER[0])
+        return i18n.t(ORDER[1])
+    return i18n.t(STATES.get(request["state"], ORDER[0]))
 
 
 def _changes(state: dict[str, Any], previous: dict[str, Any] | None) -> dict[str, int]:
@@ -67,34 +69,38 @@ def render(
     needed = [a for a in content["actions"] if not a[0].startswith("issue-")]
     count = len(needed)
     if count == 1:
-        intro = "1 action currently needs your attention."
+        intro = i18n.t("digest.one_action")
     elif count:
-        intro = f"{count} actions currently need your attention."
+        intro = i18n.t("digest.many_actions", count=count)
     else:
-        intro = "No manual actions are currently needed."
+        intro = i18n.t("digest.none_needed")
     previous = data.get("snapshot")
     changes = _changes(state, previous)
-    totals: dict[str, int] = dict.fromkeys(ORDER, 0)
+    totals: dict[str, int] = dict.fromkeys((i18n.t(key) for key in ORDER), 0)
     for request in state["requests"].values():
         totals[_group(state, request)] += 1
 
+    shown_issues = [i18n.display(issue) for issue in issues]
     sections = [
         (
-            "Changes since the last digest"
-            if previous is not None
-            else "Changes in the last 7 days",
-            [f"{word}: {n}" for word, n in sorted(changes.items())] or ["No changes."],
+            i18n.t(
+                "digest.changes_since_title"
+                if previous is not None
+                else "digest.changes_week_title"
+            ),
+            [f"{word}: {n}" for word, n in sorted(changes.items())]
+            or [i18n.t("digest.no_changes_short")],
         ),
         (
-            f"Overall status ({len(state['requests'])} requests)",
+            i18n.t("digest.overall_html", count=len(state["requests"])),
             [f"{name}: {n}" for i, (name, n) in enumerate(totals.items()) if n or i < 2],
         ),
     ]
-    if issues:
-        sections.append(("Problems to check", list(issues)))
-    closing = "The dashboard always shows the current status of your requests."
+    if shown_issues:
+        sections.append((i18n.t("digest.problems"), shown_issues))
+    closing = i18n.t("digest.always")
 
-    lines = [intro, "", f"Open dashboard: {url}"]
+    lines = [intro, "", i18n.t("digest.open_dashboard", url=url)]
     for title, items in sections:
         lines.extend(["", title.upper(), *(f"- {item}" for item in items)])
     lines.extend(["", closing, ""])
@@ -108,17 +114,15 @@ def render(
     )
     name = cast("dict[str, Any]", state.get("profile") or {}).get("name", "")
     page = (
-        '<!doctype html><html><body style="font-family:sans-serif;color:#222">'
-        "<h1>Data broker weekly digest</h1>"
-        f"<p>{esc(name)} · {datetime.date.today().isoformat()}</p>"
+        f'<!doctype html><html lang="{esc(i18n.current())}"><body style="font-family:sans-serif;color:#222">'
+        f"<h1>{esc(i18n.t('digest.heading'))}</h1>"
+        f"<p>{esc(name)} · {esc(i18n.format_long_date())}</p>"
         f"<p>{esc(intro)}</p>"
         f'<p><a href="{esc(url)}" style="background:#1f5c45;color:#fff;padding:10px 18px;'
-        'border-radius:6px;text-decoration:none">Open dashboard</a></p>'
+        f'border-radius:6px;text-decoration:none">{esc(i18n.t("digest.open_dashboard_html"))}</a></p>'
         f"{blocks}<p>{esc(closing)}</p></body></html>"
     )
     subject = (
-        f"Data broker weekly digest: {count} action(s) needed"
-        if count
-        else "Data broker weekly digest: no action needed"
+        i18n.t("digest.subject_needed", count=count) if count else i18n.t("digest.subject_none")
     )
     return subject, "\n".join(lines), page

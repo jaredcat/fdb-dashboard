@@ -1,43 +1,31 @@
 import React, { useEffect, useState } from "react";
 
 import { api, ApiError } from "../lib/api";
+import { t, useLocale } from "../lib/i18n";
 import type { PersonNotify } from "../lib/types";
 
 function destination(transport: string) {
   if (transport === "webhook")
     return {
-      label: "Webhook address",
+      label: t("notify.webhook_address"),
       placeholder: "https://hooks.example.com/fdb",
     };
   if (transport === "gotify")
     return {
-      label: "Gotify server",
+      label: t("notify.gotify_server"),
       placeholder: "https://gotify.example.com",
     };
-  return { label: "ntfy server", placeholder: "https://ntfy.example.com" };
+  return {
+    label: t("notify.ntfy_server"),
+    placeholder: "https://ntfy.example.com",
+  };
 }
 
 const alerts: [keyof PersonNotify["events"], string, string][] = [
-  [
-    "mailbox_expired",
-    "Mailbox cannot be read",
-    "The mailbox sign-in expired or the server could not be reached.",
-  ],
-  [
-    "actionable_reply",
-    "New replies that need action",
-    "A broker asked for a form, confirmation, identification, or another decision.",
-  ],
-  [
-    "job_failed",
-    "Scheduled jobs failed",
-    "The weekly FDB run, automatic sending, or digest could not finish.",
-  ],
-  [
-    "run_summary",
-    "Weekly run summaries",
-    "Counts of letters prepared and actions needed after a scheduled run.",
-  ],
+  ["mailbox_expired", "notify.mailbox_title", "notify.mailbox_help"],
+  ["actionable_reply", "notify.reply_title", "notify.reply_help"],
+  ["job_failed", "notify.job_title", "notify.job_help"],
+  ["run_summary", "notify.summary_title", "notify.summary_help"],
 ];
 
 export function NotifySettings({
@@ -47,6 +35,7 @@ export function NotifySettings({
   const [settings, setSettings] = useState<PersonNotify | null>(null);
   const [loadError, setLoadError] = useState("");
   const [attempt, setAttempt] = useState(0);
+  const active = useLocale();
 
   useEffect(() => {
     let isCurrent = true;
@@ -66,7 +55,7 @@ export function NotifySettings({
     return () => {
       isCurrent = false;
     };
-  }, [base, attempt, expired]);
+  }, [base, attempt, expired, active]);
 
   if (loadError)
     return (
@@ -78,26 +67,23 @@ export function NotifySettings({
             setAttempt((n) => n + 1);
           }}
         >
-          Try again
+          {t("app.try_again")}
         </button>
       </div>
     );
   if (!settings)
     return (
       <p className="mailbox" role="status">
-        Loading notifications…
+        {t("notify.loading")}
       </p>
     );
 
   return (
     <section className="panel profile mailbox" aria-labelledby="notify-title">
       <div className="mailbox-head">
-        <h2 id="notify-title">Notifications</h2>
+        <h2 id="notify-title">{t("notify.title")}</h2>
       </div>
-      <p className="muted">
-        These alerts go only to the destination you set here. Other people on
-        this dashboard, including the administrator, do not receive them.
-      </p>
+      <p className="muted">{t("notify.intro")}</p>
       <NotifyForm
         key={`${settings.transport}:${settings.url}:${String(settings.token_set)}`}
         initial={settings}
@@ -152,7 +138,7 @@ function NotifyForm({
     >
       <fieldset disabled={busy}>
         <label className="field">
-          <span>Send alerts with</span>
+          <span>{t("notify.send_with")}</span>
           <select
             name="notify-transport"
             value={transport}
@@ -160,7 +146,7 @@ function NotifyForm({
               setTransport(event.target.value);
             }}
           >
-            <option value="">Off</option>
+            <option value="">{t("notify.off")}</option>
             <option value="ntfy">ntfy</option>
             <option value="gotify">Gotify</option>
             <option value="webhook">Webhook</option>
@@ -183,7 +169,7 @@ function NotifyForm({
             </label>
             {transport === "ntfy" && (
               <label className="field">
-                <span>ntfy topic</span>
+                <span>{t("notify.topic")}</span>
                 <input
                   name="notify-topic"
                   autoComplete="off"
@@ -197,23 +183,23 @@ function NotifyForm({
             )}
             <label className="field">
               <span>
-                {transport === "gotify" ? "Gotify app token" : "Access token"}
+                {t(
+                  transport === "gotify"
+                    ? "notify.gotify_token"
+                    : "notify.token",
+                )}
               </span>
               <input
                 type="password"
                 name="notify-token"
                 autoComplete="new-password"
-                placeholder={
-                  initial.token_set ? "Saved. Leave empty to keep it" : ""
-                }
+                placeholder={initial.token_set ? t("notify.token_saved") : ""}
                 value={token}
                 onChange={(event) => {
                   setToken(event.target.value);
                 }}
               />
-              <small className="muted">
-                Optional. Used when the destination requires a token.
-              </small>
+              <small className="muted">{t("notify.token_help")}</small>
             </label>
             {alerts.map(([key, title, hint]) => (
               <label className="policy choices" key={key}>
@@ -224,8 +210,8 @@ function NotifyForm({
                     setEvents({ ...events, [key]: event.target.checked });
                   }}
                 />
-                <strong>{title}</strong>
-                <span className="muted">{hint}</span>
+                <strong>{t(title)}</strong>
+                <span className="muted">{t(hint)}</span>
               </label>
             ))}
           </>
@@ -237,7 +223,7 @@ function NotifyForm({
         </p>
       )}
       <button type="submit" className="primary" disabled={busy}>
-        {busy ? "Saving…" : "Save notifications"}
+        {t(busy ? "app.saving" : "notify.save")}
       </button>
     </form>
   );

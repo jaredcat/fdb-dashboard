@@ -10,7 +10,8 @@
     "noEmit": true,
     "isolatedModules": true,
     "types": ["vite/client"],
-    "verbatimModuleSyntax": true
+    "verbatimModuleSyntax": true,
+    "resolveJsonModule": true
   },
-  "include": ["src", "vite.config.ts"]
+  "include": ["src", "vite.config.ts", "fdb_dashboard/locales/*.json"]
 }

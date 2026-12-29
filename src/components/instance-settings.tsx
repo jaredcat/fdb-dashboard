@@ -1,32 +1,28 @@
 import React, { useState } from "react";
 
+import { t } from "../lib/i18n";
 import type { InstanceSettings } from "../lib/types";
 
 function destination(transport: string) {
   if (transport === "webhook")
     return {
-      label: "Webhook address",
+      label: t("notify.webhook_address"),
       placeholder: "https://hooks.example.com/fdb",
     };
   if (transport === "gotify")
     return {
-      label: "Gotify server",
+      label: t("notify.gotify_server"),
       placeholder: "https://gotify.example.com",
     };
-  return { label: "ntfy server", placeholder: "https://ntfy.example.com" };
+  return {
+    label: t("notify.ntfy_server"),
+    placeholder: "https://ntfy.example.com",
+  };
 }
 
 const alerts: [keyof InstanceSettings["notify_events"], string, string][] = [
-  [
-    "loop_failed",
-    "Background jobs failed",
-    "The mailbox check or scheduled-run loop stopped or raised an error.",
-  ],
-  [
-    "startup_error",
-    "Server could not start or save config",
-    "The config or data directory could not be read or written.",
-  ],
+  ["loop_failed", "instance.loop_title", "instance.loop_help"],
+  ["startup_error", "instance.startup_title", "instance.startup_help"],
 ];
 
 export function InstanceForm({
@@ -80,12 +76,9 @@ export function InstanceForm({
       aria-labelledby="instance-title"
     >
       <div className="mailbox-head">
-        <h2 id="instance-title">Instance</h2>
+        <h2 id="instance-title">{t("instance.title")}</h2>
       </div>
-      <p className="muted">
-        These settings apply to everyone on this dashboard. Sign-in, ports, and
-        data folders stay in the server environment.
-      </p>
+      <p className="muted">{t("instance.intro")}</p>
       <form
         onSubmit={(event) => {
           void submit(event);
@@ -93,7 +86,7 @@ export function InstanceForm({
       >
         <fieldset disabled={busy}>
           <label className="field">
-            <span>Public dashboard address</span>
+            <span>{t("instance.url")}</span>
             <input
               name="instance-url"
               autoComplete="off"
@@ -106,13 +99,13 @@ export function InstanceForm({
               }}
             />
             <small className="muted">
-              {settings.url.managed
-                ? "Set by the server environment."
-                : "Needed for mailbox sign-in and short digest emails."}
+              {t(
+                settings.url.managed ? "instance.managed" : "instance.url_help",
+              )}
             </small>
           </label>
           <label className="field">
-            <span>Mailbox check interval, in seconds</span>
+            <span>{t("instance.refresh")}</span>
             <input
               required
               type="number"
@@ -126,9 +119,11 @@ export function InstanceForm({
               }}
             />
             <small className="muted">
-              {settings.refresh_seconds.managed
-                ? "Set by the server environment."
-                : "How often the dashboard reads each mailbox. 0 turns periodic checks off."}
+              {t(
+                settings.refresh_seconds.managed
+                  ? "instance.managed"
+                  : "instance.refresh_help",
+              )}
             </small>
           </label>
           <label className="policy choices">
@@ -140,15 +135,17 @@ export function InstanceForm({
                 setPrivateMail(event.target.checked);
               }}
             />
-            <strong>Allow private or local mail servers</strong>
+            <strong>{t("instance.private")}</strong>
             <span className="muted">
-              {settings.allow_private_mail.managed
-                ? "Set by the server environment."
-                : "Leave this off unless SMTP or IMAP runs on your own network."}
+              {t(
+                settings.allow_private_mail.managed
+                  ? "instance.managed"
+                  : "instance.private_help",
+              )}
             </span>
           </label>
           <label className="field">
-            <span>Operator alerts</span>
+            <span>{t("instance.operator")}</span>
             <select
               name="instance-notify-transport"
               value={transport}
@@ -157,15 +154,17 @@ export function InstanceForm({
                 setTransport(event.target.value);
               }}
             >
-              <option value="">Off</option>
+              <option value="">{t("notify.off")}</option>
               <option value="ntfy">ntfy</option>
               <option value="gotify">Gotify</option>
               <option value="webhook">Webhook</option>
             </select>
             <small className="muted">
-              {settings.notify_managed
-                ? "Set by the server environment."
-                : "Server problems the administrator must fix. Personal mailbox, reply, and schedule alerts stay on each person's Settings page."}
+              {t(
+                settings.notify_managed
+                  ? "instance.managed"
+                  : "instance.operator_help",
+              )}
             </small>
           </label>
           {transport && (
@@ -186,7 +185,7 @@ export function InstanceForm({
               </label>
               {transport === "ntfy" && (
                 <label className="field">
-                  <span>ntfy topic</span>
+                  <span>{t("notify.topic")}</span>
                   <input
                     name="instance-notify-topic"
                     autoComplete="off"
@@ -201,16 +200,18 @@ export function InstanceForm({
               )}
               <label className="field">
                 <span>
-                  {transport === "gotify" ? "Gotify app token" : "Access token"}
+                  {t(
+                    transport === "gotify"
+                      ? "notify.gotify_token"
+                      : "notify.token",
+                  )}
                 </span>
                 <input
                   type="password"
                   name="instance-notify-token"
                   autoComplete="new-password"
                   placeholder={
-                    settings.notify_token_set
-                      ? "Saved. Leave empty to keep it"
-                      : ""
+                    settings.notify_token_set ? t("notify.token_saved") : ""
                   }
                   value={token}
                   disabled={settings.notify_managed}
@@ -228,8 +229,8 @@ export function InstanceForm({
                       setEvents({ ...events, [key]: event.target.checked });
                     }}
                   />
-                  <strong>{title}</strong>
-                  <span className="muted">{hint}</span>
+                  <strong>{t(title)}</strong>
+                  <span className="muted">{t(hint)}</span>
                 </label>
               ))}
             </>
@@ -241,7 +242,7 @@ export function InstanceForm({
           </p>
         )}
         <button type="submit" className="primary" disabled={busy}>
-          {busy ? "Saving…" : "Save instance settings"}
+          {t(busy ? "app.saving" : "instance.save")}
         </button>
       </form>
     </section>

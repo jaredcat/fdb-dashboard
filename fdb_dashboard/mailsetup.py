@@ -28,7 +28,7 @@ from fuck_data_brokers import (
     vault,
 )
 
-from . import config, core, demo, digest, mailbox
+from . import config, core, demo, digest, i18n, mailbox
 from .core import Unavailable
 
 FLOW_SECONDS = 600
@@ -126,7 +126,7 @@ def _managed() -> bool:
 def _profile() -> dict[str, Any]:
     profile = storage.load().get("profile")
     if not profile:
-        raise Unavailable("This profile has not been set up.", 404)
+        raise Unavailable("error.not_setup", 404)
     return cast("dict[str, Any]", profile)
 
 
@@ -181,15 +181,15 @@ def status(base: str) -> dict[str, Any]:
             transport = transport or "smtp"
         problem = ""
         if broken:
-            problem = "The saved mailbox settings could not be read. Disconnect to clear them."
+            problem = i18n.t("mailbox.unreadable")
         elif settings and settings["email"].lower() != profile["email"].lower():
-            problem = "The saved mailbox belongs to another address. Disconnect it."
+            problem = i18n.t("mailbox.other_address")
             connected = False
         elif settings and not connected and not managed:
-            problem = "This mailbox needs to be connected again."
+            problem = i18n.t("mailbox.reconnect")
         return {
             "transport": transport,
-            "label": NAMES.get(transport, ""),
+            "label": i18n.t("mailbox." + transport) if transport in NAMES else "",
             "email": profile["email"],
             "connected": connected,
             "saved": bool(settings) or broken,
@@ -203,22 +203,22 @@ def status(base: str) -> dict[str, Any]:
 
 def _writable() -> None:
     if demo.active():
-        raise Unavailable("The demo does not connect mailboxes.", 400)
+        raise Unavailable("mailbox.demo", 400)
     if _managed():
-        raise Unavailable("This mailbox is configured by the server.", 409)
+        raise Unavailable("mailbox.managed", 409)
 
 
 def _replaceable(transport: str) -> None:
     saved, broken = _saved()
     if broken or (saved and saved.get("transport") != transport):
-        raise Unavailable("Disconnect the current mailbox first.", 409)
+        raise Unavailable("mailbox.disconnect_first", 409)
 
 
 def _store(settings: dict[str, Any], credential: str) -> None:
     try:
         mailsettings.save(settings, credential)
     except errors.Oops:
-        raise Unavailable("The mailbox sign-in could not be saved on the server.", 500) from None
+        raise Unavailable("mailbox.save_failed", 500) from None
     data = digest.load()
     if data.pop("scan_error", None) is not None:
         digest.save(data)
@@ -255,7 +255,7 @@ class Flows:
                 if value.expires > now and (value.owner, value.slug) != (flow.owner, flow.slug)
             }
             if len(self._flows) >= MOST_FLOWS:
-                raise Unavailable("Too many sign-ins are in progress. Try again shortly.", 429)
+                raise Unavailable("mailbox.too_many", 429)
             self._flows[state] = flow
         return state
 
@@ -281,9 +281,9 @@ def start(flows: Flows, slug: str, owner: str, base: str, body: dict[str, Any]) 
         profile = _profile()
         client = clients().get(provider)
         if not client:
-            raise Unavailable(f"{NAMES[provider]} sign-in is not set up on this server.", 400)
+            raise Unavailable("mailbox.provider_missing", 400, name=NAMES[provider])
         if not base:
-            raise Unavailable("Set FDB_DASHBOARD_URL to an HTTPS address first.", 400)
+            raise Unavailable("mailbox.need_url", 400)
         _replaceable(provider)
     flow = Flow(
         provider=provider,
@@ -400,13 +400,9 @@ def _check_host(options: dict[str, Any], protocol: str) -> list[str]:
     try:
         return formcheck.public_addresses(host, port)
     except socket.gaierror:
-        raise Unavailable(f"The {protocol} server {host} could not be found.", 400) from None
+        raise Unavailable("mailbox.host_missing", 400, protocol=protocol, host=host) from None
     except (OSError, ValueError):
-        raise Unavailable(
-            f"The {protocol} server must be a public mail server. "
-            "Private and local addresses are not allowed.",
-            400,
-        ) from None
+        raise Unavailable("mailbox.host_private", 400, protocol=protocol) from None
 
 
 def _socket(addresses: list[str], port: int, timeout: float | None) -> socket.socket:
@@ -438,13 +434,11 @@ def _test_smtp(options: dict[str, Any], addresses: list[str], password: str) -> 
                 server.starttls(context=context)
             server.login(options["user"], password)
     except smtplib.SMTPAuthenticationError:
-        raise Unavailable("The SMTP server refused the username or password.", 400) from None
+        raise Unavailable("mailbox.smtp_auth", 400) from None
     except ssl.SSLCertVerificationError:
-        raise Unavailable("The SMTP server's certificate could not be verified.", 400) from None
+        raise Unavailable("mailbox.smtp_cert", 400) from None
     except (OSError, smtplib.SMTPException, UnicodeError):
-        raise Unavailable(
-            "Could not sign in to the SMTP server. Check the server, port and security.", 400
-        ) from None
+        raise Unavailable("mailbox.smtp_failed", 400) from None
 
 
 def _test_imap(options: dict[str, Any], addresses: list[str], password: str) -> None:
@@ -467,19 +461,13 @@ def _test_imap(options: dict[str, Any], addresses: list[str], password: str) -> 
                 box.starttls(ssl_context=context)
             box.login(options["user"], password)
     except imaplib.IMAP4.abort:
-        raise Unavailable(
-            "The IMAP server closed the connection. Check the server, port and security.", 400
-        ) from None
+        raise Unavailable("mailbox.imap_closed", 400) from None
     except imaplib.IMAP4.error:
-        raise Unavailable(
-            "The IMAP server refused the sign-in. Check the password and that IMAP is on.", 400
-        ) from None
+        raise Unavailable("mailbox.imap_auth", 400) from None
     except ssl.SSLCertVerificationError:
-        raise Unavailable("The IMAP server's certificate could not be verified.", 400) from None
+        raise Unavailable("mailbox.imap_cert", 400) from None
     except (OSError, UnicodeError):
-        raise Unavailable(
-            "Could not reach the IMAP server. Check the server, port and security.", 400
-        ) from None
+        raise Unavailable("mailbox.imap_failed", 400) from None
 
 
 def check_smtp(body: dict[str, Any]) -> dict[str, str]:
@@ -493,11 +481,11 @@ def check_smtp(body: dict[str, Any]) -> dict[str, str]:
         values[key] = value if key.endswith("password") else value.strip()
     for protocol in ("smtp", "imap"):
         if not values[f"{protocol}_server"]:
-            raise Unavailable(f"Enter the {protocol.upper()} server.", 400)
+            raise Unavailable("mailbox.enter_server", 400, protocol=protocol.upper())
         if values[f"{protocol}_security"] not in ("ssl", "starttls"):
-            raise Unavailable(f"Choose the {protocol.upper()} security.", 400)
+            raise Unavailable("mailbox.choose_security", 400, protocol=protocol.upper())
     if not values["username"] or not values["password"]:
-        raise Unavailable("Enter the username and app password.", 400)
+        raise Unavailable("mailbox.enter_credentials", 400)
     return values
 
 
@@ -521,9 +509,7 @@ def prepare_smtp(values: dict[str, str]) -> tuple[dict[str, Any], dict[str, dict
             except errors.Oops as problem:
                 raise Unavailable(str(problem), 400) from None
         if options["SMTP"]["host"] == mailsettings.FREE_MAIL["outlook.com"]:
-            raise Unavailable(
-                "Outlook and Hotmail do not accept app passwords. Use Microsoft sign-in.", 400
-            )
+            raise Unavailable("mailbox.outlook", 400)
         return settings, options
 
 
@@ -540,10 +526,10 @@ def save_smtp(settings: dict[str, Any], credential: str, base: str) -> dict[str,
     with core.person():
         _writable()
         if _profile()["email"] != settings["email"]:
-            raise Unavailable("The profile's email changed. Try again.", 409)
+            raise Unavailable("mailbox.email_changed", 409)
         _replaceable("smtp")
         _store(settings, credential)
-        return {**status(base), "message": "Mailbox connected."}
+        return {**status(base), "message": i18n.t("mailbox.connected")}
 
 
 def disconnect() -> str:
@@ -563,7 +549,7 @@ def disconnect() -> str:
         try:
             mailsettings.save({})
         except errors.Oops:
-            raise Unavailable("The saved mailbox sign-in could not be removed.", 500) from None
+            raise Unavailable("mailbox.remove_failed", 500) from None
         data = digest.load()
         if data.pop("scan_error", None) is not None:
             digest.save(data)

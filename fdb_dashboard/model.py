@@ -20,37 +20,37 @@ from fuck_data_brokers import (
     tracker,
 )
 
-from . import actions, brokers, core, demo, digest, notify, outbox, results
+from . import actions, brokers, core, demo, digest, i18n, notify, outbox, results
 from .core import Unavailable
 
 REPLY_WORDS = {
-    "received": "Broker acknowledged the request",
-    "done": "Broker says the data was deleted",
-    "no_record": "Broker says it holds no record",
-    "suppressed": "Broker says opted out; deletion unconfirmed",
-    "delayed": "Delivery delayed",
-    "use_form": "Broker requested a form",
-    "click_link": "Broker requested confirmation",
-    "wants_id": "Broker requested identification",
-    "wants_details": "Broker requested more information",
-    "refused": "Broker refused the request",
-    "moved": "Broker suggested another contact",
-    "bounced": "Email bounced",
+    "received": "reply.received",
+    "done": "reply.done",
+    "no_record": "reply.no_record",
+    "suppressed": "reply.suppressed",
+    "delayed": "reply.delayed",
+    "use_form": "reply.use_form",
+    "click_link": "reply.click_link",
+    "wants_id": "reply.wants_id",
+    "wants_details": "reply.wants_details",
+    "refused": "reply.refused",
+    "moved": "reply.moved",
+    "bounced": "reply.bounced",
 }
 STATUS_WORDS = {
-    "done": "Deleted",
-    "no_record": "No record found",
-    "suppressed": "Suppressed; deletion unconfirmed",
-    "sent": "Sent, waiting for broker",
-    "acknowledged": "Received by broker",
-    "form": "Form required",
-    "draft": "Draft",
+    "done": "status.done",
+    "no_record": "status.no_record",
+    "suppressed": "status.suppressed",
+    "sent": "status.sent",
+    "acknowledged": "status.acknowledged",
+    "form": "status.form",
+    "draft": "status.draft",
 }
 HISTORY_WORDS = {
-    "submit": "You recorded the form as submitted.",
-    "handled": "You marked the reply as handled.",
-    "dismiss": "You dismissed a reminder.",
-    "restore": "You restored a reminder.",
+    "submit": "history.submit",
+    "handled": "history.handled",
+    "dismiss": "history.dismiss",
+    "restore": "history.restore",
 }
 CLOSED = ("done", "no_record", "suppressed")
 
@@ -68,6 +68,7 @@ def empty() -> dict[str, Any]:
         "issues": [],
         "last_scan": None,
         "updated": time.time(),
+        "language": None,
     }
 
 
@@ -84,7 +85,7 @@ def _messages(data: dict[str, Any]) -> list[dict[str, Any]]:
             "subject": item.get("subject", ""),
             "time": item.get("time", 0),
             "kind": item.get("kind", ""),
-            "summary": REPLY_WORDS.get(item.get("kind"), "Reply received"),
+            "summary": i18n.t(REPLY_WORDS.get(item.get("kind"), "reply.received_generic")),
         }
         for key, item in data.get("messages", {}).items()
         if not item.get("ignore")
@@ -116,7 +117,7 @@ def _history(
             {
                 "time": event["time"],
                 "date": _day(event["time"]),
-                "text": HISTORY_WORDS.get(event.get("action"), "Updated."),
+                "text": i18n.t(HISTORY_WORDS.get(event.get("action"), "history.updated")),
                 "exact": True,
             }
         )
@@ -200,9 +201,12 @@ def _status(
     ref: str, request: dict[str, Any], messages: list[dict[str, Any]], words: dict[str, str]
 ) -> tuple[str, str]:
     status = request.get("state", "")
-    label: str = STATUS_WORDS.get(status) or words.get(ref, str(status))
+    mapped = STATUS_WORDS.get(status)
+    label: str = i18n.t(mapped) if mapped else words.get(ref, str(status))
     if status == "draft":
-        label = "Form not submitted" if request.get("via") == "form" else "Email draft"
+        label = i18n.t(
+            "status.form_unsubmitted" if request.get("via") == "form" else "status.email_draft"
+        )
     related = [
         m
         for m in messages
@@ -210,7 +214,7 @@ def _status(
     ]
     if related and status not in ("done", "no_record"):
         status = related[0]["kind"]
-        label = STATUS_WORDS[status]
+        label = i18n.t(STATUS_WORDS[status])
     return status, label
 
 
@@ -329,14 +333,15 @@ def build(state: dict[str, Any], data: dict[str, Any]) -> dict[str, Any]:
         "dismissed": hidden,
         "messages": [m for m in messages if not m["ref"]],
         "counts": counts,
-        "issues": issues,
+        "issues": [i18n.display(issue) for issue in issues],
         "teach_kinds": [
-            [kind, REPLY_WORDS.get(kind, kind)]
+            [kind, i18n.t(REPLY_WORDS.get(kind, kind))]
             for kind in sorted(replies.MEANING, key=lambda k: k != "done")
             if kind != "unclear"
         ],
         "last_scan": data.get("last_scan"),
         "updated": time.time(),
+        "language": i18n.saved(),
     }
 
 
@@ -351,7 +356,7 @@ def get():
 def apply(body: dict[str, Any], actor: str) -> dict[str, Any]:
     action, key = body.get("action"), body.get("key")
     if action not in ("submit", "dismiss", "handled", "restore") or not isinstance(key, str):
-        raise Unavailable("Invalid action.", 400)
+        raise Unavailable("action.invalid", 400)
     with core.person():
         state = storage.load()
         data = digest.load()
@@ -359,22 +364,20 @@ def apply(body: dict[str, Any], actor: str) -> dict[str, Any]:
         digest.build(state, data, structured=collected)
         item = next((a for a in collected if a["key"] == key), None)
         if not item:
-            raise Unavailable(
-                "This item is no longer waiting for action. Refresh the dashboard.", 409
-            )
+            raise Unavailable("action.gone", 409)
         if action == "restore":
             if not item["dismissed"] or _submitted_mail(state, key):
-                raise Unavailable("This reminder cannot be restored.", 409)
+                raise Unavailable("action.cannot_restore", 409)
             data["dismissed"] = [k for k in data.get("dismissed", []) if k != key]
             state["digest_dismissed"] = [k for k in state.get("digest_dismissed", []) if k != key]
             actions.record(state, "restore", key, item["ref"], actor)
             digest.save(data)
             storage.save(state)
-            return {"message": "Reminder restored."}
+            return {"message": i18n.t("action.restored")}
         if item["dismissed"]:
-            raise Unavailable("This item has already been handled.", 409)
+            raise Unavailable("action.handled", 409)
         if action == "submit" and not item["can_submit"]:
-            raise Unavailable("This item is not waiting for a form.", 400)
+            raise Unavailable("action.not_form", 400)
         result = actions.process_payload(
             {
                 "action": "submit" if action == "submit" else "dismiss",
@@ -393,12 +396,12 @@ def refresh() -> dict[str, str]:
     with core.person():
         state = storage.load()
         if not state.get("profile"):
-            raise Unavailable("This profile has not been set up.", 404)
+            raise Unavailable("error.not_setup", 404)
         data = digest.load()
         if demo.active():
             data["last_scan"] = clock.now()
             digest.save(data)
-            return {"message": "Demo mailbox checked. No new replies."}
+            return {"message": i18n.t("mailbox.demo_checked")}
         missing: list[str] = []
         try:
             found = inbound.inbox(state, missing=missing)
@@ -407,9 +410,7 @@ def refresh() -> dict[str, str]:
             digest.scan_mailbox(state, data, digest.connect(state["profile"]))
         except Exception as error:  # noqa: BLE001 - keep mailbox errors private
             storage.save(state)
-            data["scan_error"] = (
-                "Could not check the mailbox for new replies. Check the mailbox connection."
-            )
+            data["scan_error"] = "mailbox.check_failed"
             digest.save(data)
             notify.mailbox_failed(data["scan_error"])
             if not isinstance(error, errors.Oops):
@@ -420,7 +421,7 @@ def refresh() -> dict[str, str]:
             data["scan_error"] = inbound.MISSING_FOLDERS + ", ".join(missing)
             digest.save(data)
             notify.mailbox_failed(data["scan_error"])
-            return {"message": "Mailbox checked for new replies."}
+            return {"message": i18n.t("mailbox.checked")}
         digest.save(data)
         notify.after_scan(state, data)
-        return {"message": "Mailbox checked for new replies."}
+        return {"message": i18n.t("mailbox.checked")}

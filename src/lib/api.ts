@@ -1,3 +1,5 @@
+import { locale, t } from "./i18n";
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -11,23 +13,20 @@ export async function api<T>(path: string, body?: unknown): Promise<T> {
   const response = await fetch(path, {
     method: body === undefined ? "GET" : "POST",
     cache: "no-store",
-    headers:
-      body === undefined
-        ? {}
-        : {
-            "Content-Type": "application/json",
-            "X-FDB-CSRF": "1",
-          },
+    headers: {
+      "Accept-Language": locale(),
+      ...(body !== undefined && {
+        "Content-Type": "application/json",
+        "X-FDB-CSRF": "1",
+      }),
+    },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   let data: unknown;
   try {
     data = await response.json();
   } catch {
-    throw new ApiError(
-      "The server returned an unexpected response. Reload the page.",
-      response.status,
-    );
+    throw new ApiError(t("error.unexpected"), response.status);
   }
   if (!response.ok) {
     const message =
@@ -37,7 +36,7 @@ export async function api<T>(path: string, body?: unknown): Promise<T> {
       typeof data.error === "string" &&
       data.error
         ? data.error
-        : "The request failed.";
+        : t("error.request_failed");
     throw new ApiError(message, response.status);
   }
   return data as T;

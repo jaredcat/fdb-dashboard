@@ -1,25 +1,32 @@
+import { t } from "./i18n";
 import type { Tab, View } from "./types";
 import { tabs, views } from "./types";
 
 export const authErrors = {
-  denied: "Your sign-in provider did not allow access to this dashboard.",
-  expired: "That sign-in attempt expired. Try again.",
-  unavailable: "The sign-in provider could not be reached. Try again later.",
-  failed: "Sign-in could not be completed. Try again.",
+  denied: "auth.denied",
+  expired: "auth.expired",
+  unavailable: "auth.unavailable",
+  failed: "auth.failed",
 };
+
+export function authErrorText(code: AuthError) {
+  return t(authErrors[code]);
+}
 
 export type AuthError = keyof typeof authErrors;
 
 export const mailResults = {
-  connected: "Mailbox connected.",
-  denied: "Sign-in was cancelled, so the mailbox was not connected.",
-  expired: "That mailbox sign-in expired. Try again.",
-  mismatch:
-    "You signed in with a different address. Sign in with the email on this profile.",
-  scope:
-    "Allow the dashboard to both send and read email, then try connecting again.",
-  failed: "The mailbox could not be connected. Try again.",
+  connected: "mailbox.oauth_connected",
+  denied: "mailbox.oauth_denied",
+  expired: "mailbox.oauth_expired",
+  mismatch: "mailbox.oauth_mismatch",
+  scope: "mailbox.oauth_scope",
+  failed: "mailbox.oauth_failed",
 };
+
+export function mailResultText(code: MailResult) {
+  return t(mailResults[code]);
+}
 
 export type MailResult = keyof typeof mailResults;
 

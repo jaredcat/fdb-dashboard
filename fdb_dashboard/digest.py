@@ -29,7 +29,7 @@ from fuck_data_brokers import (
     tracker,
 )
 
-from . import config, core, mailbox, summary
+from . import config, core, i18n, mailbox, summary
 
 CLI = config.cli_name()
 CLOSED = {"done", "no_record"}
@@ -221,15 +221,15 @@ def complaints(state: dict[str, Any]) -> list[dict[str, Any]]:
             and request.get("notice_due", 0) < now
             and request["state"] not in ("done", "no_record", "suppressed")
         ):
-            why = "refused twice and ignored the final notice"
+            why = i18n.t("digest.why_refused")
         elif (
             tracker.waiting_for_reply(request)
             and request.get("reminded")
             and request["reminded"] + tracker.SILENCE_DAYS * 86400 < now
         ):
-            why = (
-                "never answered" if request["state"] == "sent" else "did not carry it out"
-            ) + ", even after a reminder"
+            why = i18n.t(
+                "digest.why_silent" if request["state"] == "sent" else "digest.why_ignored"
+            )
         if why:
             result.append(
                 {
@@ -247,23 +247,31 @@ def snapshot(state: dict[str, Any]) -> dict[str, str]:
 
 
 REPLY_ACTIONS = {
-    "click_link": (
-        "Confirm this request if the link in the original email belongs to the broker. "
-        "Confirmation links can expire quickly."
-    ),
-    "use_form": "The broker asks you to use its online form.",
-    "wants_id": "The broker asks for additional personal information. Review the request before sharing anything.",
-    "wants_details": "The broker asks for additional personal information. Review the request before sharing anything.",
-    "refused": "The broker refused the request. Review its response.",
-    "moved": "The broker suggested another contact address. Verify it on the broker's website.",
+    "click_link": "digest.click_link",
+    "use_form": "digest.use_form",
+    "wants_id": "digest.wants_info",
+    "wants_details": "digest.wants_info",
+    "refused": "digest.refused",
+    "moved": "digest.moved",
 }
 QUIET_REPLIES = ("received", "done", "no_record", "suppressed", "delayed")
 ATTENTION = {
-    "bounced": "The email bounced. Find another contact address or form on the broker's website.",
-    "form_blocked": "This request is on hold because of a form problem. Check the broker's privacy page.",
-    "id_wall": "The broker requires an identity document. Decide whether to file a complaint or stop this request.",
-    "refused": "The broker refused again. Decide whether to file a complaint or stop this request.",
+    "bounced": "digest.bounced",
+    "form_blocked": "digest.form_blocked",
+    "id_wall": "digest.id_wall",
+    "refused": "digest.refused_again",
 }
+
+
+def _prefix(key: str, name: str) -> str:
+    marker = "\0"
+    return i18n.t(key, **{name: marker}).split(marker, 1)[0]
+
+
+def _is_header(detail: str) -> bool:
+    return detail.startswith(_prefix("digest.from", "sender")) or detail.startswith(
+        _prefix("digest.subject", "subject")
+    )
 
 
 def _description(details: list[str], shown: list[str], kind: str) -> str:
@@ -271,7 +279,7 @@ def _description(details: list[str], shown: list[str], kind: str) -> str:
         d
         for d in shown
         if ("://" not in d or (kind == "complaint" and d in details[:2]))
-        and not d.startswith(("From:", "Subject:"))
+        and not _is_header(d)
         and CLI not in d
     ]
     return " ".join(words)
@@ -327,10 +335,11 @@ class _Digest:
         self.pending: list[dict[str, Any]] = []
 
     def submit_link(self, command: str | None = None) -> str:
-        return f"After submitting: {CLI} {command}" if command else ""
+        return i18n.t("digest.after_submit", cli=CLI, command=command) if command else ""
 
-    def dismiss_link(self, key: str, command: str = "To dismiss this reminder") -> str:
-        return f"{command}: {CLI} digest-done {key}"
+    def dismiss_link(self, key: str, command: str = "") -> str:
+        label = command or i18n.t("digest.dismiss_reminder")
+        return i18n.t("digest.dismiss", command=label, cli=CLI, key=key)
 
     def active(self, request: dict[str, Any]) -> bool:
         return (
@@ -391,12 +400,12 @@ class _Digest:
             form_key = "form-" + ref + ("-reminder" if request.get("reminded") else "")
             self.add(
                 form_key,
-                self.label(request) + ": submit a form",
+                i18n.t("digest.submit_form", label=self.label(request)),
                 [
-                    "The email bounced. Find another way to submit the request."
+                    i18n.t("digest.bounced_form")
                     if request.get("bounced_to")
-                    else "This broker requires its own form.",
-                    url or "No form address is recorded. Check the broker's privacy page.",
+                    else i18n.t("digest.needs_form"),
+                    url or i18n.t("digest.no_form"),
                     self.submit_link(f"sent {ref}"),
                     self.dismiss_link(form_key),
                 ],
@@ -429,10 +438,12 @@ class _Digest:
 
     def reply_details(self, key: str, item: Any, request: Any) -> list[str]:
         kind = item.get("kind")
-        action = REPLY_ACTIONS.get(
-            kind, "Review this email; the tool could not determine whether it needs action."
-        )
-        details = [action, f"From: {item['sender']}", f"Subject: {item['subject']}"]
+        action = i18n.t(REPLY_ACTIONS.get(kind, "digest.unclear"))
+        details = [
+            action,
+            i18n.t("digest.from", sender=item["sender"]),
+            i18n.t("digest.subject", subject=item["subject"]),
+        ]
         wants_form = bool(request) and kind == "use_form"
         if wants_form:
             details.append(self.reply_form(item, request))
@@ -440,7 +451,9 @@ class _Digest:
         details.append(
             self.dismiss_link(
                 key,
-                "When handled" if kind == "click_link" else "To dismiss this reminder",
+                i18n.t(
+                    "digest.when_handled" if kind == "click_link" else "digest.dismiss_reminder"
+                ),
             )
         )
         return details
@@ -448,13 +461,13 @@ class _Digest:
     def add_reply(self, key: str, item: Any, request: Any) -> None:
         kind = item.get("kind")
         details = self.reply_details(key, item, request)
-        title = self.label(request) if request else "Unmatched email"
+        title = self.label(request) if request else i18n.t("digest.unmatched")
         form = ""
         if request and kind in ("use_form", "bounced", "refused", "moved", "wants_id"):
             form = self.reply_form(item, request)
         self.add(
             key,
-            title + ": review reply",
+            i18n.t("digest.review_reply", title=title),
             details,
             item.get("ref") if request else "",
             kind or "unclear",
@@ -491,9 +504,9 @@ class _Digest:
             url = safe_url(addresses.form_url(self.brokers[request["broker"]]))
             self.add(
                 key,
-                self.label(request) + ": needs attention",
+                i18n.t("digest.needs_attention", label=self.label(request)),
                 [
-                    ATTENTION[request["state"]],
+                    i18n.t(ATTENTION[request["state"]]),
                     url,
                     self.dismiss_link(key),
                 ],
@@ -513,10 +526,14 @@ class _Digest:
             key = "complaint-" + ref
             self.add(
                 key,
-                self.label(request) + ": no resolution",
+                i18n.t("digest.no_resolution", label=self.label(request)),
                 [
-                    f"The broker {complaint['why']}.",
-                    f"You can complain to {complaint['regulator']}. {clean(complaint['how'])}"
+                    i18n.t("digest.broker_why", why=complaint["why"]),
+                    i18n.t(
+                        "digest.complain",
+                        regulator=complaint["regulator"],
+                        how=clean(complaint["how"]),
+                    )
                     if complaint["regulator"]
                     else clean(complaint["how"]),
                     self.dismiss_link(key),
@@ -543,28 +560,28 @@ class _Digest:
         if manual:
             self.add(
                 "pending-mail",
-                f"{len(manual)} email(s) waiting for you to send",
+                i18n.t("digest.pending", count=len(manual)),
                 [
-                    f"Review: {CLI} pages",
-                    f"Send: {CLI} send --limit 20",
+                    i18n.t("digest.review_cli", cli=CLI),
+                    i18n.t("digest.send_cli", cli=CLI),
                 ],
                 kind="pending",
             )
         if failed:
             self.add(
                 "failed-mail",
-                f"{len(failed)} email(s) were refused by the mail server",
+                i18n.t("digest.failed", count=len(failed)),
                 [
                     ", ".join(self.label(self.requests[item["ref"]]) for item in failed),
-                    f"Review and retry: {CLI} send",
+                    i18n.t("digest.retry_cli", cli=CLI),
                 ],
                 kind="failed",
             )
 
     def action_lines(self) -> list[str]:
         if not self.actions:
-            return ["No manual actions needed this week."]
-        lines = [f"ACTION NEEDED ({len(self.actions)})"]
+            return [i18n.t("digest.no_actions")]
+        lines = [i18n.t("digest.action_needed", count=len(self.actions))]
         for number, (_, title, details) in enumerate(self.actions, 1):
             lines.extend(["", f"{number}. {title}"])
             lines.extend("   " + detail for detail in details)
@@ -588,14 +605,14 @@ class _Digest:
             else:
                 changes.append(f"- {self.label(request)}: {words.get(ref, request['state'])}")
         if drafts:
-            changes.append(f"- Draft emails: {drafts}")
-        return changes or ["- No changes."]
+            changes.append(i18n.t("digest.drafts", count=drafts))
+        return changes or [i18n.t("digest.no_changes")]
 
     def add_footer(self, lines: list[str]) -> None:
         body = "\n".join(lines)
         if CLI in body:
-            lines.append("Run commands in the dashboard environment.")
-        lines.append(f"Dedicated mailbox: {self.profile['email']}")
+            lines.append(i18n.t("digest.run_commands"))
+        lines.append(i18n.t("digest.dedicated", email=self.profile["email"]))
 
     def render(self, content: dict[str, Any] | None) -> tuple[str, str]:
         words = tracker.request_states(self.state)
@@ -607,21 +624,17 @@ class _Digest:
         changes = self.changes(previous, words)
         notes: list[str] = []
         if self.automatic and self.pending:
-            notes.append(
-                f"{len(self.pending)} email(s) remain queued; automatic sending is enabled for the weekly run."
-            )
+            notes.append(i18n.t("digest.queued_auto", count=len(self.pending)))
 
         lines = self.action_lines()
         lines.extend(
             [
                 "",
-                "CHANGES SINCE THE LAST DIGEST"
-                if previous is not None
-                else "CHANGES IN THE LAST 7 DAYS",
+                i18n.t("digest.changes_since" if previous is not None else "digest.changes_week"),
             ]
         )
         lines.extend(changes)
-        lines.extend(["", f"OVERALL STATUS ({len(self.requests)} requests)"])
+        lines.extend(["", i18n.t("digest.overall", count=len(self.requests))])
         lines.extend(f"- {value}: {count}" for value, count in sorted(counts.items()))
         lines.extend("- " + note for note in notes)
         lines.append("")
@@ -631,10 +644,10 @@ class _Digest:
             content.update(
                 actions=self.actions,
                 changes=changes,
-                changes_title=(
-                    "Changes since the last digest"
+                changes_title=i18n.t(
+                    "digest.changes_since_title"
                     if previous is not None
-                    else "Changes in the last 7 days"
+                    else "digest.changes_week_title"
                 ),
                 total=len(self.requests),
                 counts=counts,
@@ -642,9 +655,9 @@ class _Digest:
                 footer=body_footer(lines),
             )
         subject = (
-            f"Data broker weekly digest: {len(self.actions)} action(s) needed"
+            i18n.t("digest.subject_needed", count=len(self.actions))
             if self.actions
-            else "Data broker weekly digest: no action needed"
+            else i18n.t("digest.subject_none")
         )
         return subject, "\n".join(lines) + "\n"
 
@@ -659,7 +672,12 @@ def build(
 ) -> tuple[str, str]:
     digest = _Digest(state, data, active_keys, structured)
     for issue in issues:
-        digest.add(short_id("issue", issue), "Check the weekly run", [issue], kind="issue")
+        digest.add(
+            short_id("issue", issue),
+            i18n.t("digest.check_run"),
+            [i18n.display(issue)],
+            kind="issue",
+        )
     digest.add_replies(digest.add_forms())
     digest.add_attention()
     digest.add_complaints()
@@ -713,10 +731,10 @@ def _heading(title: str) -> str:
 def _url_line(url: str) -> str:
     parsed = urllib.parse.urlsplit(url)
     if parsed.netloc in ("mail.google.com", "accounts.google.com"):
-        rendered = _anchor(url, "View original email in Gmail")
+        rendered = _anchor(url, i18n.t("digest.view_gmail"))
     else:
         rendered = (
-            _anchor(url, "Open broker website")
+            _anchor(url, i18n.t("digest.open_site"))
             + '<span style="color:#6b7280;font-size:13px;"> &nbsp;'
             + html.escape(parsed.netloc)
             + "</span>"
@@ -732,7 +750,7 @@ def _detail(detail: str) -> str:
     esc = html.escape
     if re.fullmatch(r"https?://\S+", detail):
         return _url_line(detail)
-    if detail.startswith(("From: ", "Subject: ")):
+    if _is_header(detail):
         key, value = detail.split(": ", 1)
         return (
             '<div style="margin:0 0 4px;font-size:13px;color:#6b7280;">'
@@ -793,21 +811,22 @@ def html_body(content: dict[str, Any]) -> str:
     output: list[str] = [
         (
             '<h1 style="margin:0 0 6px;font-size:23px;line-height:1.3;'
-            'font-weight:600;color:#111827;">Data broker weekly digest</h1>'
+            f'font-weight:600;color:#111827;">{html.escape(i18n.t("digest.heading"))}</h1>'
         ),
         '<p style="margin:0;font-size:14px;color:#6b7280;">'
-        + esc(datetime.datetime.now().strftime("%B %-d, %Y"))
+        + esc(i18n.format_long_date())
         + "</p>",
     ]
 
     actions: list[tuple[str, str, list[str]]] = content["actions"]
     if actions:
-        output.append(_section(f"Action needed ({len(actions)})"))
+        output.append(_section(i18n.t("digest.action_needed_html", count=len(actions))))
     else:
         output.append(
             '<p style="margin:24px 0 0;padding:14px 16px;background:#f0fdf4;'
             'border:1px solid #dcfce7;border-radius:8px;color:#166534;">'
-            "No manual actions needed this week.</p>"
+            + esc(i18n.t("digest.no_actions"))
+            + "</p>"
         )
     output.extend(_card(title, details) for _, title, details in actions)
 
@@ -815,7 +834,7 @@ def html_body(content: dict[str, Any]) -> str:
         [
             _section(content["changes_title"]),
             _table([_change_row(change) for change in content["changes"]]),
-            _section(f"Overall status ({content['total']} requests)"),
+            _section(i18n.t("digest.overall_html", count=content["total"])),
         ]
     )
     status_rows = [
@@ -833,7 +852,7 @@ def html_body(content: dict[str, Any]) -> str:
         f'font-size:12px;line-height:1.6;color:#6b7280;">{footer}</div>'
     )
     return (
-        '<!doctype html><html><head><meta charset="utf-8">'
+        f'<!doctype html><html lang="{html.escape(i18n.current())}"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
         '<meta name="color-scheme" content="light"></head>'
         f'<body style="margin:0;padding:0;background:#f6f7f9;font-family:{font};">'
@@ -868,26 +887,26 @@ def render(
 
 
 def run(send: bool = False, issues: Sequence[str] = ()) -> int:
-    with core.person():
+    with core.person(), i18n.person_locale():
         state = storage.load()
         profile = person.need_profile(state)
         data = load()
-        issues = list(issues)
+        issues = [i18n.display(issue) for issue in issues]
         box = None
         try:
             box = connect(profile)
             scan_mailbox(state, data, box)
         except Exception as error:  # noqa: BLE001 - report failures through notifications
-            message = f"Could not read the dedicated mailbox: {clean(error)}"
+            message = i18n.t("digest.unread_mailbox", error=clean(error))
             if not any("mailbox" in issue.lower() for issue in issues):
-                issues.append(message + f". If sign-in expired, run: {CLI} connect-gmail")
+                issues.append(message + i18n.t("digest.reconnect", cli=CLI))
         subject, body, rich = render(state, data, issues)
         to = recipient(profile, data)
         if not send:
             print(f"To: {to}\nSubject: {subject}\n\n{body}", end="")
             return 0
         if box is None:
-            raise RuntimeError("Cannot send the digest because the mailbox is unavailable.")
+            raise RuntimeError(i18n.t("digest.mailbox_unavailable"))
         message = EmailMessage()
         message["From"] = profile["email"]
         message["To"] = to
@@ -906,7 +925,7 @@ def run(send: bool = False, issues: Sequence[str] = ()) -> int:
 def set_recipient(address: str) -> int:
     address = address.strip()
     if not re.fullmatch(r"[^@\s<>,]+@[^@\s<>,][^@.\s<>,]*\.[^@\s<>,]+", address):
-        raise ValueError("Enter one email address for the weekly digest.")
+        raise ValueError(i18n.t("digest.one_address"))
     with core.person():
         data = load()
         data["recipient"] = address
@@ -924,9 +943,9 @@ def dismiss(keys: list[str]) -> int:
                 r"(?:mail-[0-9a-f]{8}|(?:form|complaint|bounced|form_blocked|id_wall|refused)-req-[0-9a-f]{8}(?:-reminder)?)",
                 key,
             ):
-                raise ValueError(f"Unknown digest item: {key}")
+                raise ValueError(i18n.t("digest.unknown_item", key=key))
             if key.startswith("mail-") and key not in data.get("messages", {}):
-                raise ValueError(f"Unknown digest item: {key}")
+                raise ValueError(i18n.t("digest.unknown_item", key=key))
         for key in keys:
             if key not in dismissed:
                 dismissed.append(key)

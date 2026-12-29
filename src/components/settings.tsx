@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 
 import { api, ApiError } from "../lib/api";
+import { t, useLocale } from "../lib/i18n";
 import type {
   Place,
   Profile,
@@ -38,6 +39,7 @@ export function ProfileForm({
   const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const active = useLocale();
 
   useEffect(() => {
     let isCurrent = true;
@@ -58,7 +60,7 @@ export function ProfileForm({
     return () => {
       isCurrent = false;
     };
-  }, [base, attempt, expired]);
+  }, [base, attempt, expired, active]);
 
   useEffect(() => {
     if (!lockRevision) return;
@@ -96,11 +98,11 @@ export function ProfileForm({
             setAttempt((n) => n + 1);
           }}
         >
-          Try again
+          {t("app.try_again")}
         </button>
       </div>
     );
-  if (!settings || !values) return <p role="status">Loading profile…</p>;
+  if (!settings || !values) return <p role="status">{t("profile.loading")}</p>;
 
   const isSetup = !settings.configured;
   const isChanged =
@@ -153,7 +155,9 @@ export function ProfileForm({
       <label className="field">
         <span>
           {label}
-          {!options.required && <span className="muted"> (optional)</span>}
+          {!options.required && (
+            <span className="muted"> {t("profile.optional")}</span>
+          )}
         </span>
         <input
           {...input}
@@ -169,9 +173,8 @@ export function ProfileForm({
     );
   }
 
-  let submitLabel = isSetup ? "Set up profile" : "Save changes";
-  if (busy)
-    submitLabel = isSetup ? "Setting up and loading brokers…" : "Saving…";
+  let submitLabel = t(isSetup ? "profile.setup_action" : "profile.save");
+  if (busy) submitLabel = t(isSetup ? "profile.setting_up" : "app.saving");
 
   return (
     <form
@@ -180,27 +183,28 @@ export function ProfileForm({
         void submit(event);
       }}
     >
-      <h2>{isSetup ? "Set up your profile" : "Your details"}</h2>
+      <h2>{t(isSetup ? "profile.setup" : "profile.details")}</h2>
       <p className="muted">
-        Letters carry your name and email, plus any optional details below. They
-        never include a street address, birthday or ID.
-        {!isSetup && " Unsent requests are rewritten when you save."}
+        {t("profile.intro")}
+        {!isSetup && t("profile.rewrite_help")}
       </p>
 
       <fieldset disabled={busy}>
         <div className="profile-grid">
-          {field("name", "Full legal name", {
+          {field("name", t("profile.name"), {
             required: true,
             autoComplete: "name",
           })}
-          {field("email", "Email for these requests", {
+          {field("email", t("profile.email"), {
             type: "email",
             required: true,
             readOnly: settings.email_locked,
             autoComplete: "email",
-            hint: settings.email_locked
-              ? "This address is connected to your mailbox. Disconnect the mailbox below to change it."
-              : "Letters are sent from this address and brokers reply to it.",
+            hint: t(
+              settings.email_locked
+                ? "profile.email_locked"
+                : "profile.email_help",
+            ),
           })}
         </div>
 
@@ -212,36 +216,29 @@ export function ProfileForm({
               set("reply_only", event.target.checked);
             }}
           />
-          <strong>This is a new address used only for these requests</strong>
-          <span className="muted">
-            Recommended. A separate mailbox keeps replies out of your main
-            inbox. Brokers are given your other emails to find you by, and asked
-            not to add this one to your records.
-          </span>
+          <strong>{t("profile.reply_only")}</strong>
+          <span className="muted">{t("profile.reply_only_help")}</span>
         </label>
 
         {field(
           "email2",
-          values.reply_only
-            ? "Emails brokers may know you by"
-            : "Other emails brokers may have",
+          t(values.reply_only ? "profile.email2_reply" : "profile.email2"),
           {
             required: values.reply_only,
             autoComplete: "off",
-            placeholder: "you@example.com, old@example.com",
-            hint: "Separate several addresses with commas.",
+            placeholder: t("profile.email2_placeholder"),
+            hint: t("profile.email2_help"),
           },
         )}
 
         {settings.alias_domain && (
           <p className="muted">
-            Each broker is written to from its own address at{" "}
-            {settings.alias_domain}.
+            {t("profile.alias", { domain: settings.alias_domain })}
           </p>
         )}
 
         <label className="field">
-          <span>Where you live</span>
+          <span>{t("profile.where")}</span>
           <select
             required
             name="place"
@@ -250,7 +247,7 @@ export function ProfileForm({
               set("place", event.target.value);
             }}
           >
-            <option value="">Choose a location</option>
+            <option value="">{t("profile.choose_location")}</option>
             {groups(settings.places).map(([group, places]) => (
               <optgroup key={group} label={group}>
                 {places.map((place) => (
@@ -261,17 +258,17 @@ export function ProfileForm({
               </optgroup>
             ))}
           </select>
-          <small className="muted">
-            Decides which privacy law your letters cite.
-          </small>
+          <small className="muted">{t("profile.law")}</small>
         </label>
 
         <div className="profile-grid three">
-          {field("city", "City or town", { autoComplete: "address-level2" })}
-          {field("region", "State or region", {
+          {field("city", t("profile.city"), { autoComplete: "address-level2" })}
+          {field("region", t("profile.region"), {
             autoComplete: "address-level1",
           })}
-          {field("country", "Country", { autoComplete: "country-name" })}
+          {field("country", t("profile.country"), {
+            autoComplete: "country-name",
+          })}
         </div>
 
         {isSetup && (
@@ -284,10 +281,10 @@ export function ProfileForm({
                 setAccepted(event.target.checked);
               }}
             />
-            <strong>I accept the f-ck_data_brokers policy</strong>
+            <strong>{t("profile.accept")}</strong>
             <span className="muted">
-              I send these letters in my own name and am responsible for them.{" "}
-              <External href={policy}>Read the policy ↗</External>
+              {t("profile.accept_help")}{" "}
+              <External href={policy}>{t("profile.read_policy")}</External>
             </span>
           </label>
         )}
@@ -312,7 +309,7 @@ export function ProfileForm({
               setError("");
             }}
           >
-            Discard changes
+            {t("profile.discard")}
           </button>
         )}
       </div>
@@ -335,7 +332,7 @@ export function ProfileNotice({
         ))}
       </div>
       <button type="button" className="quiet" onClick={close}>
-        Close
+        {t("app.close")}
       </button>
     </div>
   );

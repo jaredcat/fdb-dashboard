@@ -1,52 +1,32 @@
 import { useEffect, useState } from "react";
 
 import { api, ApiError } from "../lib/api";
+import { t, useLocale } from "../lib/i18n";
 import type { Broker, BrokerList, Platform, Policy } from "../lib/types";
 import { External, LinkedText } from "./shared";
-import { newBrokerCommand, fixCommand, type Command } from "./tools";
+import { fixCommand, newBrokerCommand, type Command } from "./tools";
 
-const refreshCommand: Command = {
-  name: "refresh_brokers",
-  label: "Refresh list",
-  explain:
-    "Downloads the latest broker list from the registries. Your requests and corrections are kept.",
-};
+function refreshCommand(): Command {
+  return {
+    name: "refresh_brokers",
+    label: t("brokers.refresh"),
+    explain: t("brokers.refresh_help"),
+  };
+}
 
-const policyWords: Record<
-  Policy["id"],
-  { label: string; about: string; on: string; off: string }
-> = {
-  business: {
-    label: "Write to sellers of work contacts",
-    about:
-      "Companies that sell work names, jobs, emails and phone numbers to sales teams.",
-    on: "Includes sellers of work contacts when you write letters or prepare forms.",
-    off: "Stops including sellers of work contacts unless you choose one by name.",
-  },
-  registered: {
-    label: "Only brokers on a government registry",
-    about:
-      "Leaves out brokers that were reported with evidence but are not on a public registry.",
-    on: "Writes only to brokers on a government registry, unless you choose another by name.",
-    off: "Writes to every broker on the list again.",
-  },
-  avoid_apps: {
-    label: "Exclude platforms",
-    about:
-      "Social media, shops and big tech you may have an account with. They only get letters when you choose one.",
-    on: "Never writes to platforms, even when you choose one.",
-    off: "Lets you write to the platforms you choose.",
-  },
-};
-
-function plural(count: number, word: string, many = word + "s") {
-  return `${String(count)} ${count === 1 ? word : many}`;
+function policyWords(id: Policy["id"]) {
+  return {
+    label: t(`brokers.${id === "avoid_apps" ? "avoid_apps" : id}`),
+    about: t(`brokers.${id === "avoid_apps" ? "avoid_about" : id + "_about"}`),
+    on: t(`brokers.${id === "avoid_apps" ? "avoid_on" : id + "_on"}`),
+    off: t(`brokers.${id === "avoid_apps" ? "avoid_off" : id + "_off"}`),
+  };
 }
 
 function policyCommand(policy: Policy): Command {
-  const words = policyWords[policy.id];
+  const words = policyWords(policy.id);
   const lost = policy.discarded
-    ? ` ${plural(policy.discarded, "unsent draft")} will be discarded.`
+    ? " " + t("brokers.discard", { count: policy.discarded })
     : "";
   return {
     name: "broker_policy",
@@ -61,27 +41,25 @@ function writeCommand(target: Broker | Platform, isPlatform: boolean): Command {
   if (target.write === "form")
     return {
       name: "broker_write",
-      label: "Prepare form",
+      label: t("brokers.prepare_form"),
       about: target.name,
-      explain: "Prepares this broker's form for you to fill in yourself.",
+      explain: t("brokers.prepare_form_help"),
       preset,
     };
   return {
     name: "broker_write",
-    label: "Write letter",
+    label: t("brokers.write_letter"),
     about: target.name,
-    explain: isPlatform
-      ? "Writes a letter asking this platform to stop selling or sharing your data. Your account stays open. Nothing is sent."
-      : "Writes a deletion request for review. Nothing is sent.",
+    explain: t(isPlatform ? "brokers.platform_letter" : "brokers.letter_help"),
     preset,
     fields: isPlatform
       ? [
           {
             key: "everything",
-            label: "Ask for everything, account included",
+            label: t("tools.everything"),
             type: "check",
             value: false,
-            hint: "Asks them to close your account and delete all of it. Download your data first.",
+            hint: t("brokers.everything_hint"),
           },
         ]
       : [],
@@ -92,42 +70,47 @@ function skipCommand(broker: Broker): Command {
   return broker.skipped
     ? {
         name: "broker_skip",
-        label: "Unskip",
+        label: t("brokers.unskip"),
         about: broker.name,
-        explain: `${broker.name} can receive requests again.`,
+        explain: t("tools.unskip_help", { name: broker.name }),
         preset: { key: broker.key, undo: true },
       }
     : {
         name: "broker_skip",
-        label: "Skip",
+        label: t("brokers.skip"),
         about: broker.name,
-        explain: `Stops writing to ${broker.name}. Unsent email for this broker is discarded. Requests already sent stay on record.`,
+        explain: t("tools.skip_one_help", { name: broker.name }),
         preset: { key: broker.key, undo: false },
       };
 }
 
 function correctCommand(broker: Broker): Command {
-  const fields = (fixCommand.fields ?? []).filter(
+  const base = fixCommand();
+  const fields = (base.fields ?? []).filter(
     (field) => field.key !== "text" && (broker.fixed || field.key !== "undo"),
   );
   return {
-    ...fixCommand,
-    label: "Correct",
+    ...base,
+    label: t("brokers.correct"),
     about: broker.name,
     preset: { text: broker.match },
     fields: fields.map((field) => {
       if (field.key === "email" && broker.email)
-        return { ...field, hint: `Now ${broker.email}` };
+        return { ...field, hint: t("brokers.now", { value: broker.email }) };
       if (field.key === "page" && broker.form)
-        return { ...field, hint: `Now ${broker.form}` };
+        return { ...field, hint: t("brokers.now", { value: broker.form }) };
       return field;
     }),
   };
 }
 
 function badgeClass(broker: Broker) {
-  if (broker.status === "Already asked") return "badge badge-sent";
-  if (broker.status.endsWith("waiting")) return "badge badge-draft";
+  if (broker.status === t("brokers.already_asked")) return "badge badge-sent";
+  if (
+    broker.status === t("brokers.letter_waiting") ||
+    broker.status === t("brokers.form_waiting")
+  )
+    return "badge badge-draft";
   return "badge";
 }
 
@@ -135,11 +118,14 @@ function summary(list: BrokerList, query: string) {
   const shown = list.brokers.length;
   if (!query)
     return shown < list.total
-      ? `Showing the first ${String(shown)} of ${plural(list.total, "broker")}. Search to find others.`
-      : `${plural(list.total, "broker")} on your list.`;
+      ? t("brokers.showing_total", { shown: String(shown), count: list.total })
+      : t("brokers.on_list", { count: list.total });
   if (shown < list.matching)
-    return `Showing the first ${String(shown)} of ${plural(list.matching, "match", "matches")}. Narrow your search to see the rest.`;
-  return `${plural(list.matching, "match", "matches")}.`;
+    return t("brokers.showing_match", {
+      shown: String(shown),
+      count: list.matching,
+    });
+  return t("brokers.matches", { count: list.matching });
 }
 
 export function Brokers({
@@ -163,6 +149,7 @@ export function Brokers({
   const [listed, setListed] = useState("");
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
+  const active = useLocale();
 
   useEffect(() => {
     const timer = globalThis.setTimeout(() => {
@@ -194,7 +181,7 @@ export function Brokers({
     return () => {
       isCurrent = false;
     };
-  }, [base, query, revision, attempt, expired]);
+  }, [base, query, revision, attempt, expired, active]);
 
   const failure = error && (
     <div className="alert" role="alert">
@@ -205,11 +192,11 @@ export function Brokers({
           setAttempt((n) => n + 1);
         }}
       >
-        Try again
+        {t("app.try_again")}
       </button>
     </div>
   );
-  if (!list) return failure || <p role="status">Loading brokers…</p>;
+  if (!list) return failure || <p role="status">{t("brokers.loading")}</p>;
 
   const wanted = listed.toLowerCase();
   const platforms = list.platforms.filter((p) =>
@@ -222,10 +209,10 @@ export function Brokers({
       {failure}
       <div className="filters">
         <label className="search">
-          <span className="sr-only">Search brokers</span>
+          <span className="sr-only">{t("brokers.search")}</span>
           <input
             type="search"
-            placeholder="Search brokers by name"
+            placeholder={t("brokers.search_placeholder")}
             maxLength={200}
             value={search}
             onChange={(event) => {
@@ -237,31 +224,29 @@ export function Brokers({
           <button
             type="button"
             onClick={() => {
-              run(newBrokerCommand);
+              run(newBrokerCommand());
             }}
           >
-            Add a broker
+            {t("tools.add_broker")}
           </button>
         )}
         <button
           type="button"
           disabled={demo}
-          title={
-            demo ? "The demo doesn't download the broker list." : undefined
-          }
+          title={demo ? t("brokers.demo_list") : undefined}
           onClick={() => {
-            run(refreshCommand);
+            run(refreshCommand());
           }}
         >
-          Refresh list
+          {t("brokers.refresh")}
         </button>
       </div>
 
       <details className="tools">
-        <summary>Who gets letters</summary>
+        <summary>{t("brokers.who")}</summary>
         <ul className="policies">
           {list.policies.map((policy) => {
-            const words = policyWords[policy.id];
+            const words = policyWords(policy.id);
             return (
               <li key={policy.id}>
                 <label className="policy">
@@ -275,8 +260,8 @@ export function Brokers({
                   />
                   <strong>{words.label}</strong>
                   <span className="muted">
-                    {words.about} {plural(policy.count, "company", "companies")}{" "}
-                    on your list.
+                    {words.about}{" "}
+                    {t("brokers.companies", { count: policy.count })}
                   </span>
                 </label>
               </li>
@@ -287,11 +272,15 @@ export function Brokers({
 
       {platforms.length > 0 && (
         <details className="tools">
-          <summary>Platforms ({platforms.length})</summary>
+          <summary>
+            {t("brokers.platforms", { count: platforms.length })}
+          </summary>
           <p className="muted">
-            {isExcluded
-              ? "Platforms are excluded. You can still use their own pages."
-              : "A platform only gets a letter when you choose it. Download your data before closing an account."}
+            {t(
+              isExcluded
+                ? "brokers.platforms_excluded"
+                : "brokers.platforms_help",
+            )}
           </p>
           <ul className="platforms">
             {platforms.map((p) => (
@@ -299,13 +288,13 @@ export function Brokers({
                 <strong>{p.name}</strong>
                 <div className="buttons">
                   <External className="button" href={p.privacy}>
-                    Privacy page ↗
+                    {t("brokers.privacy")}
                   </External>
                   <External className="button" href={p.download}>
-                    Download your data ↗
+                    {t("brokers.download")}
                   </External>
                   <External className="button" href={p.delete}>
-                    Delete account ↗
+                    {t("brokers.delete")}
                   </External>
                   {p.write && (
                     <button
@@ -314,7 +303,11 @@ export function Brokers({
                         run(writeCommand(p, true));
                       }}
                     >
-                      {p.write === "form" ? "Prepare form" : "Write letter"}
+                      {t(
+                        p.write === "form"
+                          ? "brokers.prepare_form"
+                          : "brokers.write_letter",
+                      )}
                     </button>
                   )}
                 </div>
@@ -326,7 +319,9 @@ export function Brokers({
 
       {list.self_service.length > 0 && (
         <details className="tools">
-          <summary>Self-service ({list.self_service.length})</summary>
+          <summary>
+            {t("brokers.self_service", { count: list.self_service.length })}
+          </summary>
           <ul className="platforms">
             {list.self_service.map((row) => (
               <li key={row.name}>
@@ -335,7 +330,7 @@ export function Brokers({
                   <LinkedText text={row.guidance} />
                 </p>
                 <External className="button" href={row.link}>
-                  Open page ↗
+                  {t("brokers.open_page")}
                 </External>
               </li>
             ))}
@@ -349,11 +344,9 @@ export function Brokers({
       <div className="list">
         {list.brokers.length === 0 && (
           <div className="panel empty">
-            <h2>{listed ? "No matching brokers" : "No brokers yet"}</h2>
+            <h2>{t(listed ? "brokers.no_match" : "brokers.none")}</h2>
             <p className="muted">
-              {listed
-                ? "Try a different name."
-                : "Refresh the list to load brokers."}
+              {t(listed ? "brokers.try_name" : "brokers.refresh_empty")}
             </p>
           </div>
         )}
@@ -367,10 +360,12 @@ export function Brokers({
                     <h2>{b.name}</h2>
                     <div className="meta">
                       {b.email && <span>{b.email}</span>}
-                      {!b.email && b.form && <span>Form only</span>}
+                      {!b.email && b.form && (
+                        <span>{t("brokers.form_only")}</span>
+                      )}
                       {b.type && <span>{b.type}</span>}
                       {b.source && <span>{b.source}</span>}
-                      {b.fixed && <span>Corrected by you</span>}
+                      {b.fixed && <span>{t("brokers.corrected")}</span>}
                     </div>
                   </div>
                   <span className={badgeClass(b)}>{b.status}</span>
@@ -388,7 +383,11 @@ export function Brokers({
                         run(writeCommand(b, b.platform));
                       }}
                     >
-                      {b.write === "form" ? "Prepare form" : "Write letter"}
+                      {t(
+                        b.write === "form"
+                          ? "brokers.prepare_form"
+                          : "brokers.write_letter",
+                      )}
                     </button>
                   )}
                   {latest && (
@@ -398,7 +397,7 @@ export function Brokers({
                         openRequest(latest);
                       }}
                     >
-                      View request
+                      {t("brokers.view_request")}
                     </button>
                   )}
                   {!list.regional && (
@@ -408,7 +407,7 @@ export function Brokers({
                         run(correctCommand(b));
                       }}
                     >
-                      Correct
+                      {t("brokers.correct")}
                     </button>
                   )}
                   <button
@@ -417,10 +416,10 @@ export function Brokers({
                       run(skipCommand(b));
                     }}
                   >
-                    {b.skipped ? "Unskip" : "Skip"}
+                    {t(b.skipped ? "brokers.unskip" : "brokers.skip")}
                   </button>
                   <External className="button quiet" href={b.website || b.form}>
-                    Website ↗
+                    {t("brokers.website")}
                   </External>
                 </div>
               </div>

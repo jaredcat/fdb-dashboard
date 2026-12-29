@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 
 import { api, ApiError } from "../lib/api";
+import { formatDay, t, useLocale } from "../lib/i18n";
 import type {
   AdminPeople,
   AdminPerson,
@@ -37,22 +38,24 @@ function names(value: string) {
 }
 
 function day(seconds: number) {
-  return new Date(seconds * 1000).toLocaleDateString(undefined, {
+  return formatDay(seconds, {
     month: "long",
     day: "numeric",
   });
 }
 
 function access(person: AdminPerson) {
-  if (person.users.includes("*")) return "Open to everyone who signs in";
+  if (person.users.includes("*")) return t("admin.open_all");
   const parts = [
-    person.users.length > 0 && `Users: ${person.users.join(", ")}`,
-    person.groups.length > 0 && `Groups: ${person.groups.join(", ")}`,
+    person.users.length > 0 &&
+      t("admin.users", { names: person.users.join(", ") }),
+    person.groups.length > 0 &&
+      t("admin.groups", { names: person.groups.join(", ") }),
   ].filter(Boolean);
   if (parts.length > 0) return parts.join(" · ");
   return person.invited_until
-    ? `Invite link works until ${day(person.invited_until)}`
-    : "Nobody can sign in yet";
+    ? t("admin.invite_until", { day: day(person.invited_until) })
+    : t("admin.nobody_signin");
 }
 
 function CreatePerson({
@@ -103,19 +106,19 @@ function CreatePerson({
     }
   }
 
-  let label = isPassword && !isMine ? "Add and create invite" : "Add person";
-  if (busy) label = "Adding…";
+  let label = t(isPassword && !isMine ? "admin.add_invite" : "admin.add");
+  if (busy) label = t("admin.adding");
   return (
     <form
       onSubmit={(event) => {
         void send(event);
       }}
     >
-      <h3>Add a person</h3>
+      <h3>{t("admin.add_person")}</h3>
       <fieldset disabled={busy}>
         <div className="profile-grid">
           <label className="field">
-            <span>Name</span>
+            <span>{t("tools.name")}</span>
             <input
               required
               name="person-name"
@@ -128,7 +131,7 @@ function CreatePerson({
             />
           </label>
           <label className="field">
-            <span>Page address</span>
+            <span>{t("admin.page_address")}</span>
             <input
               required
               name="person-address"
@@ -137,7 +140,7 @@ function CreatePerson({
               spellCheck={false}
               maxLength={64}
               pattern="[a-z0-9][a-z0-9_\-]*"
-              title="Lowercase letters, numbers, - and _"
+              title={t("admin.slug_title")}
               value={slug}
               onChange={(event) => {
                 setAddress(event.target.value);
@@ -158,16 +161,13 @@ function CreatePerson({
                 setMine(event.target.checked);
               }}
             />
-            <strong>This is my own dashboard</strong>
-            <span className="muted">
-              Otherwise you get a link for them to choose their own password.
-              You won't be able to open their dashboard.
-            </span>
+            <strong>{t("admin.own_dashboard")}</strong>
+            <span className="muted">{t("admin.own_help")}</span>
           </label>
         ) : (
           <div className="profile-grid">
             <label className="field">
-              <span>Usernames</span>
+              <span>{t("admin.usernames")}</span>
               <input
                 name="person-users"
                 autoComplete="off"
@@ -177,12 +177,10 @@ function CreatePerson({
                   setUsers(event.target.value);
                 }}
               />
-              <small className="muted">
-                As your sign-in provider sends them, separated by commas.
-              </small>
+              <small className="muted">{t("admin.usernames_help")}</small>
             </label>
             <label className="field">
-              <span>Groups</span>
+              <span>{t("admin.groups_label")}</span>
               <input
                 name="person-groups"
                 autoComplete="off"
@@ -192,9 +190,7 @@ function CreatePerson({
                   setGroups(event.target.value);
                 }}
               />
-              <small className="muted">
-                Everyone in these groups can open this dashboard.
-              </small>
+              <small className="muted">{t("admin.groups_help")}</small>
             </label>
           </div>
         )}
@@ -248,7 +244,7 @@ function EditAccess({
 
   return (
     <Modal
-      title={`Who can open ${person.name}'s dashboard`}
+      title={t("admin.who_can_open", { name: person.name })}
       close={() => {
         if (!busy) close();
       }}
@@ -261,7 +257,7 @@ function EditAccess({
         <fieldset disabled={busy}>
           {isPassword ? (
             <label className="field">
-              <span>Usernames</span>
+              <span>{t("admin.usernames")}</span>
               <input
                 name="edit-users"
                 autoComplete="off"
@@ -272,16 +268,12 @@ function EditAccess({
                   setUsers(event.target.value);
                 }}
               />
-              <small className="muted">
-                Local login names, separated by commas. Add another account to
-                let someone help with this dashboard. Leave this empty if nobody
-                should sign in yet.
-              </small>
+              <small className="muted">{t("admin.local_users")}</small>
             </label>
           ) : (
             <div className="profile-grid">
               <label className="field">
-                <span>Usernames</span>
+                <span>{t("admin.usernames")}</span>
                 <input
                   name="edit-users"
                   autoComplete="off"
@@ -292,12 +284,10 @@ function EditAccess({
                     setUsers(event.target.value);
                   }}
                 />
-                <small className="muted">
-                  As your sign-in provider sends them, separated by commas.
-                </small>
+                <small className="muted">{t("admin.usernames_help")}</small>
               </label>
               <label className="field">
-                <span>Groups</span>
+                <span>{t("admin.groups_label")}</span>
                 <input
                   name="edit-groups"
                   autoComplete="off"
@@ -308,9 +298,7 @@ function EditAccess({
                     setGroups(event.target.value);
                   }}
                 />
-                <small className="muted">
-                  Everyone in these groups can open this dashboard.
-                </small>
+                <small className="muted">{t("admin.groups_help")}</small>
               </label>
             </div>
           )}
@@ -322,10 +310,10 @@ function EditAccess({
         )}
         <div className="buttons dialog-actions">
           <button type="button" disabled={busy} onClick={close}>
-            Cancel
+            {t("app.cancel")}
           </button>
           <button type="submit" className="primary" disabled={busy}>
-            {busy ? "Saving…" : "Save"}
+            {t(busy ? "app.saving" : "app.save")}
           </button>
         </div>
       </form>
@@ -337,28 +325,20 @@ function GoogleSteps() {
   return (
     <ol className="instructions">
       <li>
-        In{" "}
+        {t("admin.google_in")}{" "}
         <External href="https://console.cloud.google.com/">
-          Google Cloud ↗
+          {t("admin.google_cloud")}
         </External>
-        , create a project and enable the Gmail API.
+        {t("admin.google_1_rest")}
       </li>
       <li>
-        Set up the consent screen for external users and add the{" "}
-        <code>gmail.send</code> and <code>gmail.readonly</code> scopes.
+        {t("admin.google_2_start")} <code>gmail.send</code>{" "}
+        {t("admin.google_2_and")} <code>gmail.readonly</code>{" "}
+        {t("admin.google_2_end")}
       </li>
-      <li>
-        Publish the app to production. While it is in testing, Google ends each
-        connection after 7 days.
-      </li>
-      <li>
-        Create an OAuth client of type Web application with the redirect address
-        above, then copy its ID and secret here.
-      </li>
-      <li>
-        Google shows an unverified app warning when someone connects. They can
-        continue through Advanced.
-      </li>
+      <li>{t("admin.google_3")}</li>
+      <li>{t("admin.google_4")}</li>
+      <li>{t("admin.google_5")}</li>
     </ol>
   );
 }
@@ -367,22 +347,19 @@ function MicrosoftSteps() {
   return (
     <ol className="instructions">
       <li>
-        In{" "}
+        {t("admin.google_in")}{" "}
         <External href="https://entra.microsoft.com/">
-          Microsoft Entra ↗
+          {t("admin.entra")}
         </External>
-        , register an app that allows the accounts you need.
+        {t("admin.ms_1_rest")}
       </li>
+      <li>{t("admin.ms_2")}</li>
       <li>
-        Under Authentication, add the redirect address above as a Mobile and
-        desktop application, and allow public client flows.
-      </li>
-      <li>
-        Add the delegated permissions <code>User.Read</code>,{" "}
-        <code>Mail.Send</code>, <code>Mail.Read</code> and{" "}
+        {t("admin.ms_3_start")} <code>User.Read</code>, <code>Mail.Send</code>,{" "}
+        <code>Mail.Read</code> {t("admin.google_2_and")}{" "}
         <code>offline_access</code>.
       </li>
-      <li>Copy the Application (client) ID here. No secret is needed.</li>
+      <li>{t("admin.ms_4")}</li>
     </ol>
   );
 }
@@ -397,7 +374,7 @@ function ClientForm({
   save: (body: object) => Promise<void>;
 }>) {
   const isGmail = provider === "gmail";
-  const title = isGmail ? "Gmail" : "Microsoft";
+  const title = t(`mailbox.${provider}`);
   const [clientId, setClientId] = useState(client.client_id);
   const [secret, setSecret] = useState("");
   const [tenant, setTenant] = useState(client.tenant);
@@ -426,36 +403,31 @@ function ClientForm({
       aria-labelledby={`client-${provider}`}
     >
       <div className="mailbox-head">
-        <h2 id={`client-${provider}`}>{title} sign-in</h2>
+        <h2 id={`client-${provider}`}>
+          {t(isGmail ? "admin.gmail_title" : "admin.graph_title")}
+        </h2>
         <span className={"badge" + (client.ready ? " badge-done" : "")}>
-          {client.ready ? "Ready" : "Not set up"}
+          {t(client.ready ? "admin.ready" : "admin.not_setup")}
         </span>
       </div>
       <p className="muted">
-        {isGmail
-          ? "Lets people connect Gmail without an app password. One client serves everyone."
-          : "Lets people connect Outlook, Hotmail and Microsoft 365. One client serves everyone."}
+        {t(isGmail ? "admin.gmail_help" : "admin.graph_help")}
       </p>
       {client.redirect ? (
         <div className="copy-line">
-          <span className="muted">Redirect address</span>
+          <span className="muted">{t("admin.redirect")}</span>
           <code>{client.redirect}</code>
-          <CopyButton text={client.redirect} label="Copy" />
+          <CopyButton text={client.redirect} label={t("admin.copy")} />
         </div>
       ) : (
-        <p className="alert">
-          Set FDB_DASHBOARD_URL to this dashboard's HTTPS address first.
-        </p>
+        <p className="alert">{t("admin.need_url")}</p>
       )}
       {client.managed ? (
-        <p className="muted">
-          This client is set by the server's environment, so it can't be changed
-          here.
-        </p>
+        <p className="muted">{t("admin.client_env")}</p>
       ) : (
         <>
           <details className="prepared" open={!isSaved}>
-            <summary>How to create the client</summary>
+            <summary>{t("admin.how_client")}</summary>
             {isGmail ? <GoogleSteps /> : <MicrosoftSteps />}
           </details>
           <form
@@ -471,7 +443,7 @@ function ClientForm({
           >
             <fieldset disabled={busy}>
               <label className="field">
-                <span>Client ID</span>
+                <span>{t("admin.client_id")}</span>
                 <input
                   required
                   name={`${provider}-client-id`}
@@ -483,21 +455,18 @@ function ClientForm({
                   }}
                 />
                 {isSaved && (
-                  <small className="muted">
-                    After a change, people who already connected need to
-                    reconnect.
-                  </small>
+                  <small className="muted">{t("admin.reconnect_help")}</small>
                 )}
               </label>
               {isGmail ? (
                 <label className="field">
-                  <span>Client secret</span>
+                  <span>{t("admin.client_secret_label")}</span>
                   <input
                     type="password"
                     name="gmail-client-secret"
                     autoComplete="new-password"
                     required={clientId.trim() !== client.client_id}
-                    placeholder={isSaved ? "Saved. Leave empty to keep it" : ""}
+                    placeholder={isSaved ? t("admin.secret_placeholder") : ""}
                     value={secret}
                     onChange={(event) => {
                       setSecret(event.target.value);
@@ -507,7 +476,8 @@ function ClientForm({
               ) : (
                 <label className="field">
                   <span>
-                    Tenant <span className="muted">(optional)</span>
+                    {t("admin.tenant_label")}{" "}
+                    <span className="muted">{t("admin.optional")}</span>
                   </span>
                   <input
                     name="graph-tenant"
@@ -519,9 +489,7 @@ function ClientForm({
                       setTenant(event.target.value);
                     }}
                   />
-                  <small className="muted">
-                    Only needed to limit sign-in to one organization.
-                  </small>
+                  <small className="muted">{t("admin.tenant_help")}</small>
                 </label>
               )}
             </fieldset>
@@ -532,7 +500,7 @@ function ClientForm({
             )}
             <div className="buttons">
               <button type="submit" className="primary" disabled={busy}>
-                {busy ? "Saving…" : "Save"}
+                {t(busy ? "app.saving" : "app.save")}
               </button>
               {isSaved && (
                 <button
@@ -542,7 +510,7 @@ function ClientForm({
                     setRemoving(true);
                   }}
                 >
-                  Remove
+                  {t("admin.remove")}
                 </button>
               )}
             </div>
@@ -551,14 +519,14 @@ function ClientForm({
       )}
       {isRemoving && (
         <Modal
-          title={`Remove ${title} sign-in?`}
+          title={t("admin.remove_title", { name: title })}
           close={() => {
             if (!busy) setRemoving(false);
           }}
         >
           <p>
-            Nobody can connect a {title} mailbox until you add a client again.
-            {isGmail && " Gmail mailboxes that are already connected stop."}
+            {t("admin.remove_help", { name: title })}
+            {isGmail && t("admin.remove_gmail")}
           </p>
           <div className="buttons dialog-actions">
             <button
@@ -568,7 +536,7 @@ function ClientForm({
                 setRemoving(false);
               }}
             >
-              Cancel
+              {t("app.cancel")}
             </button>
             <button
               type="button"
@@ -578,7 +546,7 @@ function ClientForm({
                 void run({ client_id: "" });
               }}
             >
-              Remove
+              {t("admin.remove")}
             </button>
           </div>
         </Modal>
@@ -604,6 +572,7 @@ export function Admin({
   const [scheduling, setScheduling] = useState<AdminPerson | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
+  const active = useLocale();
 
   const load = useCallback(async () => {
     try {
@@ -623,7 +592,7 @@ export function Admin({
   }, [changed]);
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, active]);
 
   async function invite(slug: string) {
     setBusy(slug);
@@ -644,14 +613,9 @@ export function Admin({
     <main className="container">
       <div className="page-head">
         <div>
-          <h1>Admin</h1>
-          <p className="muted">
-            Add people, set weekly run times, and manage instance settings.
-            Other people's requests and mail stay private to them.
-          </p>
-          {demo && (
-            <p className="muted">The demo does not save Admin changes.</p>
-          )}
+          <h1>{t("admin.title")}</h1>
+          <p className="muted">{t("admin.intro")}</p>
+          {demo && <p className="muted">{t("admin.demo")}</p>}
         </div>
       </div>
       {error && (
@@ -663,19 +627,19 @@ export function Admin({
               void load();
             }}
           >
-            Reload
+            {t("app.reload")}
           </button>
         </div>
       )}
-      {!list && !error && <p role="status">Loading…</p>}
+      {!list && !error && <p role="status">{t("app.loading_generic")}</p>}
       {list && (
         <section
           className="panel profile admin-section"
           aria-labelledby="people-title"
         >
-          <h2 id="people-title">People</h2>
+          <h2 id="people-title">{t("admin.people")}</h2>
           {list.people.length === 0 && (
-            <p className="muted">Nobody has a dashboard yet. Add one below.</p>
+            <p className="muted">{t("admin.nobody")}</p>
           )}
           <ul className="platforms">
             {list.people.map((person) => {
@@ -690,8 +654,13 @@ export function Admin({
                       </p>
                       <p className="muted">
                         {person.schedule.fdb_enabled
-                          ? `Next FDB run: ${when(person.schedule.next_fdb, person.schedule.timezone)}`
-                          : "Weekly FDB run is off"}
+                          ? t("admin.next_run", {
+                              when: when(
+                                person.schedule.next_fdb,
+                                person.schedule.timezone,
+                              ),
+                            })
+                          : t("admin.run_off")}
                         {person.schedule.last_error
                           ? ` · ${person.schedule.last_error}`
                           : ""}
@@ -702,20 +671,28 @@ export function Admin({
                         "badge" + (person.configured ? " badge-done" : "")
                       }
                     >
-                      {person.configured ? "Set up" : "Not set up"}
+                      {t(
+                        person.configured
+                          ? "admin.setup_done"
+                          : "admin.setup_needed",
+                      )}
                     </span>
                   </div>
                   {link && (
                     <div className="notice">
                       <div>
-                        <strong>Send this link to {person.name}</strong>
+                        <strong>
+                          {t("admin.send_link", { name: person.name })}
+                        </strong>
                         <div className="copy-line">
                           <code>{link.url}</code>
-                          <CopyButton text={link.url} label="Copy link" />
+                          <CopyButton
+                            text={link.url}
+                            label={t("admin.copy_link")}
+                          />
                         </div>
                         <p>
-                          It works once, until {day(link.expires)}, and isn't
-                          shown again. Anyone who has it can use it.
+                          {t("admin.link_help", { day: day(link.expires) })}
                         </p>
                       </div>
                     </div>
@@ -728,7 +705,7 @@ export function Admin({
                         setEditing(person);
                       }}
                     >
-                      Edit
+                      {t("admin.edit")}
                     </button>
                     <button
                       type="button"
@@ -737,7 +714,7 @@ export function Admin({
                         setScheduling(person);
                       }}
                     >
-                      Schedule
+                      {t("admin.schedule")}
                     </button>
                     {person.invitable && (
                       <button
@@ -747,9 +724,11 @@ export function Admin({
                           void invite(person.slug);
                         }}
                       >
-                        {person.invited_until
-                          ? "Replace invite link"
-                          : "Create invite link"}
+                        {t(
+                          person.invited_until
+                            ? "admin.replace_invite"
+                            : "admin.create_invite",
+                        )}
                       </button>
                     )}
                   </div>

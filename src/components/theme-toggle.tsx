@@ -1,8 +1,9 @@
+import { t } from "../lib/i18n";
 import { setTheme, useTheme } from "../lib/theme";
 
 export function ThemeToggle() {
   const isDark = useTheme() === "dark";
-  const label = isDark ? "Switch to light mode" : "Switch to dark mode";
+  const label = t(isDark ? "theme.to_light" : "theme.to_dark");
   return (
     <button
       type="button"
@@ -33,7 +34,7 @@ export function ThemeToggle() {
           <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" />
         )}
       </svg>
-      <span>{isDark ? "Light mode" : "Dark mode"}</span>
+      <span>{t(isDark ? "theme.light" : "theme.dark")}</span>
     </button>
   );
 }

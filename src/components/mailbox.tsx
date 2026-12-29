@@ -2,15 +2,15 @@ import { useNavigate, useSearch } from "@tanstack/react-router";
 import React, { useEffect, useState } from "react";
 
 import { api, ApiError } from "../lib/api";
-import { mailResults } from "../lib/search";
+import { t, useLocale } from "../lib/i18n";
+import { mailResultText } from "../lib/search";
 import type { MailProvider, MailStatus, SmtpSettings } from "../lib/types";
 import { Modal } from "./modal";
 import { safe } from "./shared";
 
-const providerNames: Record<MailProvider, string> = {
-  gmail: "Gmail",
-  graph: "Microsoft",
-};
+function providerName(provider: MailProvider) {
+  return t(`mailbox.${provider}`);
+}
 
 export function MailResultNotice() {
   const navigate = useNavigate();
@@ -22,7 +22,7 @@ export function MailResultNotice() {
       className={isConnected ? "notice" : "alert"}
       role={isConnected ? "status" : "alert"}
     >
-      <span>{mailResults[mail]}</span>
+      <span>{mailResultText(mail)}</span>
       <button
         type="button"
         className="quiet"
@@ -34,7 +34,7 @@ export function MailResultNotice() {
           });
         }}
       >
-        Close
+        {t("app.close")}
       </button>
     </div>
   );
@@ -85,7 +85,9 @@ function SmtpForm({
           />
         </label>
         <label className="field">
-          <span>{protocol.toUpperCase()} security</span>
+          <span>
+            {t("mailbox.security", { protocol: protocol.toUpperCase() })}
+          </span>
           <select
             name={security}
             value={values[security]}
@@ -103,16 +105,12 @@ function SmtpForm({
 
   return (
     <form className="smtp-form" onSubmit={send}>
-      <p className="muted">
-        Use an app password from your email provider. Both connections are
-        tested before anything is saved. Add a port as host:port if your
-        provider uses a custom one.
-      </p>
+      <p className="muted">{t("mailbox.smtp_help")}</p>
       <fieldset disabled={busy}>
-        {server("smtp", "Sending server (SMTP)")}
-        {server("imap", "Reading server (IMAP)")}
+        {server("smtp", t("mailbox.smtp_server"))}
+        {server("imap", t("mailbox.imap_server"))}
         <label className="field">
-          <span>Username</span>
+          <span>{t("mailbox.username")}</span>
           <input
             required
             name="mail-username"
@@ -125,7 +123,7 @@ function SmtpForm({
         </label>
         <div className="profile-grid">
           <label className="field">
-            <span>App password</span>
+            <span>{t("mailbox.app_password")}</span>
             <input
               required
               type="password"
@@ -139,13 +137,14 @@ function SmtpForm({
           </label>
           <label className="field">
             <span>
-              IMAP password <span className="muted">(optional)</span>
+              {t("mailbox.imap_password")}{" "}
+              <span className="muted">{t("mailbox.optional")}</span>
             </span>
             <input
               type="password"
               name="mail-imap-password"
               autoComplete="new-password"
-              placeholder="Same as the app password"
+              placeholder={t("mailbox.same_password")}
               value={imapPassword}
               onChange={(event) => {
                 setImapPassword(event.target.value);
@@ -155,7 +154,7 @@ function SmtpForm({
         </div>
       </fieldset>
       <button type="submit" className="primary" disabled={busy}>
-        {busy ? "Testing connection…" : "Test and connect"}
+        {t(busy ? "mailbox.testing" : "mailbox.test_connect")}
       </button>
     </form>
   );
@@ -183,6 +182,7 @@ export function MailboxSettings({
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [isConfirming, setConfirming] = useState(false);
+  const active = useLocale();
 
   useEffect(() => {
     let isCurrent = true;
@@ -203,7 +203,7 @@ export function MailboxSettings({
     return () => {
       isCurrent = false;
     };
-  }, [base, email, attempt, expired, report]);
+  }, [base, email, attempt, expired, report, active]);
 
   async function run(work: () => Promise<void>) {
     setBusy(true);
@@ -234,7 +234,7 @@ export function MailboxSettings({
       });
       const target = safe(url);
       if (!target.startsWith("https:"))
-        throw new Error("The sign-in address was not valid.");
+        throw new Error(t("mailbox.invalid_signin"));
       globalThis.location.assign(target);
     });
   }
@@ -249,14 +249,14 @@ export function MailboxSettings({
             setAttempt((n) => n + 1);
           }}
         >
-          Try again
+          {t("app.try_again")}
         </button>
       </div>
     );
   if (!status)
     return (
       <p className="mailbox" role="status">
-        Loading mailbox…
+        {t("mailbox.loading")}
       </p>
     );
 
@@ -270,15 +270,22 @@ export function MailboxSettings({
   return (
     <section className="panel profile mailbox" aria-labelledby="mailbox-title">
       <div className="mailbox-head">
-        <h2 id="mailbox-title">Mailbox</h2>
+        <h2 id="mailbox-title">{t("mailbox.title")}</h2>
         <span className={"badge" + (status.connected ? " badge-done" : "")}>
-          {status.connected ? "Connected" : "Not connected"}
+          {t(
+            status.connected
+              ? "mailbox.connected_badge"
+              : "mailbox.not_connected",
+          )}
         </span>
       </div>
       <p className="muted">
         {status.connected
-          ? `${status.email} is connected through ${status.label}. The dashboard sends letters and checks for replies with it.`
-          : `Connect ${status.email} so the dashboard can send letters and check for replies. Without it, you can send each email yourself from the Outbox.`}
+          ? t("mailbox.connected_help", {
+              email: status.email,
+              label: status.label,
+            })
+          : t("mailbox.connect_help", { email: status.email })}
       </p>
 
       {notice && (
@@ -291,17 +298,10 @@ export function MailboxSettings({
           {status.problem}
         </div>
       )}
-      {demo && <p className="muted">The demo does not connect mailboxes.</p>}
-      {status.managed && (
-        <p className="muted">
-          This mailbox is configured by the server's environment settings.
-        </p>
-      )}
+      {demo && <p className="muted">{t("mailbox.demo_help")}</p>}
+      {status.managed && <p className="muted">{t("mailbox.managed_help")}</p>}
       {isEditable && status.needs_url && (
-        <p className="muted">
-          Gmail and Microsoft sign-in need FDB_DASHBOARD_URL set to an HTTPS
-          address.
-        </p>
+        <p className="muted">{t("mailbox.needs_url")}</p>
       )}
 
       {isEditable && (providers.length > 0 || status.saved) && (
@@ -316,7 +316,14 @@ export function MailboxSettings({
                 connect(provider);
               }}
             >
-              {status.saved ? "Reconnect" : "Connect"} {providerNames[provider]}
+              {t(
+                status.saved
+                  ? "mailbox.reconnect_provider"
+                  : "mailbox.connect_provider",
+                {
+                  name: providerName(provider),
+                },
+              )}
             </button>
           ))}
           {status.saved && (
@@ -327,7 +334,7 @@ export function MailboxSettings({
                 setConfirming(true);
               }}
             >
-              Disconnect
+              {t("mailbox.disconnect")}
             </button>
           )}
         </div>
@@ -340,9 +347,7 @@ export function MailboxSettings({
           open={providers.length === 0 && !status.saved}
         >
           <summary>
-            {status.saved
-              ? "Update app password settings"
-              : "Use an app password (SMTP and IMAP)"}
+            {t(status.saved ? "mailbox.update_smtp" : "mailbox.use_smtp")}
           </summary>
           <SmtpForm
             key={JSON.stringify(status.smtp)}
@@ -366,15 +371,12 @@ export function MailboxSettings({
 
       {isConfirming && (
         <Modal
-          title="Disconnect this mailbox?"
+          title={t("mailbox.disconnect_title")}
           close={() => {
             if (!busy) setConfirming(false);
           }}
         >
-          <p>
-            The dashboard forgets the saved sign-in for {status.email}. Your
-            requests stay as they are, and new replies are no longer checked.
-          </p>
+          <p>{t("mailbox.disconnect_help", { email: status.email })}</p>
           <div className="buttons dialog-actions">
             <button
               type="button"
@@ -383,7 +385,7 @@ export function MailboxSettings({
                 setConfirming(false);
               }}
             >
-              Cancel
+              {t("app.cancel")}
             </button>
             <button
               type="button"
@@ -399,7 +401,7 @@ export function MailboxSettings({
                 });
               }}
             >
-              {busy ? "Disconnecting…" : "Disconnect"}
+              {t(busy ? "mailbox.disconnecting" : "mailbox.disconnect")}
             </button>
           </div>
         </Modal>

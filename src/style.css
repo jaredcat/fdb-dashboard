@@ -328,6 +328,11 @@ input::placeholder {
 .theme-toggle {
   white-space: nowrap;
 }
+.language-select select {
+  min-width: 7.5rem;
+  padding: 6px 8px;
+  font-size: 13px;
+}
 .center:has(.corner) {
   padding-block: 60px;
 }
@@ -335,6 +340,9 @@ input::placeholder {
   position: absolute;
   top: 12px;
   right: 16px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 .username {
   color: var(--muted);

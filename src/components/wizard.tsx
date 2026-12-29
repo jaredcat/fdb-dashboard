@@ -1,5 +1,6 @@
 import { useState } from "react";
 
+import { t } from "../lib/i18n";
 import type { ProfileSaved } from "../lib/types";
 import { MailboxSettings } from "./mailbox";
 import { ProfileForm } from "./settings";
@@ -28,7 +29,7 @@ export function Wizard({
   const step = isConfigured ? chosen : "profile";
   return (
     <>
-      <ol className="steps" aria-label="Setup steps">
+      <ol className="steps" aria-label={t("wizard.steps")}>
         <li>
           <button
             type="button"
@@ -37,7 +38,7 @@ export function Wizard({
               setChosen("profile");
             }}
           >
-            1. Your details
+            {t("wizard.details")}
           </button>
         </li>
         <li>
@@ -49,7 +50,7 @@ export function Wizard({
               setChosen("mailbox");
             }}
           >
-            2. Mailbox
+            {t("wizard.mailbox")}
           </button>
         </li>
       </ol>
@@ -74,16 +75,14 @@ export function Wizard({
           />
           <div className="buttons wizard-actions">
             <p className="muted">
-              {isConnected
-                ? "You're ready. To begin, open Tools and choose Write letters."
-                : "You can connect a mailbox later under Settings. Until then, send each email yourself from the Outbox."}
+              {t(isConnected ? "wizard.ready" : "wizard.later")}
             </p>
             <button
               type="button"
               className={isConnected ? "primary" : ""}
               onClick={finish}
             >
-              {isConnected ? "Go to dashboard" : "Skip for now"}
+              {t(isConnected ? "wizard.go" : "wizard.skip")}
             </button>
           </div>
         </>

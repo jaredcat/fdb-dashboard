@@ -101,6 +101,7 @@ export interface Dashboard {
   teach_kinds?: [string, string][];
   last_scan: number | null;
   updated: number;
+  language?: string | null;
 }
 export type Route = "" | "letter" | "form";
 export interface Broker {
@@ -154,18 +155,18 @@ export interface Email {
 export type Tab =
   "action" | "outbox" | "waiting" | "completed" | "dismissed" | "all";
 export const tabs: { id: Tab; label: string }[] = [
-  { id: "action", label: "Needs action" },
-  { id: "outbox", label: "Outbox" },
-  { id: "waiting", label: "Waiting on broker" },
-  { id: "completed", label: "Completed" },
-  { id: "dismissed", label: "Dismissed" },
-  { id: "all", label: "All requests" },
+  { id: "action", label: "nav.action" },
+  { id: "outbox", label: "nav.outbox" },
+  { id: "waiting", label: "nav.waiting" },
+  { id: "completed", label: "nav.completed" },
+  { id: "dismissed", label: "nav.dismissed" },
+  { id: "all", label: "nav.all" },
 ];
 export type View = "requests" | "brokers" | "settings";
 export const views: { id: View; label: string }[] = [
-  { id: "requests", label: "Requests" },
-  { id: "brokers", label: "Brokers" },
-  { id: "settings", label: "Settings" },
+  { id: "requests", label: "nav.requests" },
+  { id: "brokers", label: "nav.brokers" },
+  { id: "settings", label: "nav.settings" },
 ];
 export interface Profile {
   name: string;

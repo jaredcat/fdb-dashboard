@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from "react";
 
+import { t } from "../lib/i18n";
+
 export function safe(url: string) {
   try {
     const parsed = new URL(url);
@@ -92,8 +94,8 @@ export function CopyButton({
   }
 
   let shown = label;
-  if (state === "copied") shown = "Copied";
-  else if (state === "failed") shown = "Could not copy";
+  if (state === "copied") shown = t("copy.copied");
+  else if (state === "failed") shown = t("copy.failed");
   return (
     <button
       type="button"

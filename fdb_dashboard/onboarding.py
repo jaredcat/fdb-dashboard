@@ -15,24 +15,38 @@ from fuck_data_brokers import (
     tracker,
 )
 
-from . import core, demo, results
+from . import core, demo, i18n, results
 from .core import Unavailable
 
 FIELDS = ("name", "email", "email2", "city", "region", "country", "place")
 FLAGS = ("reply_only", "accept_policy", "setup")
 LONGEST = 200
 LONGEST_EMAILS = 2000
-LOCKED = "Disconnect this mailbox before changing its email address."
+LOCKED = "profile.locked"
 
 
 def places() -> list[dict[str, str]]:
     groups = {key: name for name, keys in commands.BROKER_REGIONS.items() for key in keys}
     groups.update(dict.fromkeys(laws.US_PLACES, "United States"))
+    translated = {
+        "United States": i18n.t("place.united_states"),
+        "Europe": i18n.t("place.europe"),
+        "Asia": i18n.t("place.asia"),
+        "Elsewhere": i18n.t("place.elsewhere"),
+    }
     found = [
-        {"id": key, "label": label, "group": groups.get(key, "Elsewhere")}
+        {
+            "id": key,
+            "label": label,
+            "group": translated.get(groups.get(key, "Elsewhere"), groups.get(key, "Elsewhere")),
+        }
         for key, (label, _) in laws.PLACES.items()
     ]
-    order = ["United States", *sorted(commands.BROKER_REGIONS), "Elsewhere"]
+    order = [
+        translated["United States"],
+        *[translated.get(name, name) for name in sorted(commands.BROKER_REGIONS)],
+        translated["Elsewhere"],
+    ]
     return sorted(
         found,
         key=lambda p: (order.index(p["group"]), p["id"] == "us_other", p["label"].lower()),
@@ -81,7 +95,7 @@ def check(body: dict[str, Any]) -> dict[str, Any]:
         value = body.get(key, "")
         most = LONGEST_EMAILS if key == "email2" else LONGEST
         if not isinstance(value, str) or len(value) > most:
-            raise Unavailable(f"Enter a shorter {key}.", 400)
+            raise Unavailable("profile.shorter", 400, field=key)
         values[key] = value.strip()
     for key in FLAGS:
         value = body.get(key, False)
@@ -89,7 +103,7 @@ def check(body: dict[str, Any]) -> dict[str, Any]:
             raise Unavailable.invalid()
         values[key] = value
     if values["place"] not in laws.PLACES:
-        raise Unavailable("Choose where you live.", 400)
+        raise Unavailable("profile.place", 400)
     _apply({"profile": None, "brokers": {}, "requests": {}}, values)
     return values
 
@@ -112,10 +126,7 @@ def _apply(state: dict[str, Any], values: dict[str, Any]) -> dict[str, Any]:
     except errors.Oops as problem:
         text = results.plain(problem)
         if text.startswith(regions.CHECK):
-            text = (
-                text.removeprefix(regions.CHECK).strip()
-                + " Choose that under Where you live, or change the country."
-            )
+            text = text.removeprefix(regions.CHECK).strip() + i18n.t("profile.choose_place")
         raise Unavailable(text, 400) from None
 
 
@@ -126,15 +137,15 @@ def _load(state: dict[str, Any]) -> tuple[int | None, str]:
         roster.load_brokers(state)
     except Exception as problem:  # noqa: BLE001 - the profile is saved either way
         print(f"Loading brokers failed: {type(problem).__name__}", flush=True)
-        return None, "The broker list could not be loaded. Use Refresh list under Brokers."
+        return None, i18n.t("profile.load_failed")
     return len(regions.available(state)), ""
 
 
 def _checked(old: dict[str, Any], values: dict[str, Any]) -> tuple[dict[str, Any], bool]:
     if old and values["setup"]:
-        raise Unavailable("This profile was already set up. Reload the page.", 409)
+        raise Unavailable("profile.already", 409)
     if not old and not values["accept_policy"]:
-        raise Unavailable("Accept the f-ck_data_brokers policy to continue.", 400)
+        raise Unavailable("error.accept_policy", 400)
     if not old or not _locked():
         return values, False
     if values["email"].lower() != str(old.get("email", "")).lower():
@@ -147,26 +158,15 @@ def _notes(
 ) -> list[str]:
     notes: list[str] = []
     if rewritten:
-        notes.append(
-            f"{rewritten} unsent request{'s' * (rewritten != 1)} now "
-            f"{'carry' if rewritten != 1 else 'carries'} these details."
-        )
+        notes.append(i18n.t("profile.rewritten", count=rewritten))
     if discarded:
-        notes.append(
-            f"{discarded} unsent draft{'s' * (discarded != 1)} no longer "
-            f"{'apply' if discarded != 1 else 'applies'} and "
-            f"{'were' if discarded != 1 else 'was'} discarded."
-        )
+        notes.append(i18n.t("profile.discarded", count=discarded))
     if brokers is not None:
-        notes.append(
-            "1 broker is on your list."
-            if brokers == 1
-            else f"{brokers:,} brokers are on your list."
-        )
+        notes.append(i18n.t("profile.brokers", count=brokers))
     if problem:
         notes.append(problem)
     if regions.region(profile):
-        notes.append(results.REGIONAL)
+        notes.append(results.regional())
     if profile["place"] == "california":
         notes.append(person.DROP_TIP)
     return notes
@@ -195,7 +195,7 @@ def save(values: dict[str, Any]) -> dict[str, Any]:
 
         return {
             **_view(profile, locked),
-            "message": "Profile saved." if old else "Profile set up.",
+            "message": i18n.t("profile.saved") if old else i18n.t("profile.created"),
             "rewritten": len(rewritten),
             "notes": _notes(profile, len(rewritten), discarded, brokers, problem_text),
         }
