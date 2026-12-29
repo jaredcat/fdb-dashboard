@@ -6,9 +6,9 @@ import re
 from pathlib import Path
 from typing import Any, cast
 
-from fuck_data_brokers import inbound, person, storage, tracker
+from fuck_data_brokers import inbound, person, records, storage, tracker
 
-from . import core, demo, digest, mailbox
+from . import core, demo, digest, mailbox, notify
 from .core import Unavailable
 
 FILE = "schedule.json"
@@ -281,6 +281,8 @@ def run_fdb() -> None:
     state = storage.load()
     person.need_profile(state)
     issues: list[str] = []
+    mailbox_issue = ""
+    failed = False
     try:
         tracker.routine(state, int(data["limit"]), send=False, read=True)
         storage.save(state)
@@ -292,6 +294,7 @@ def run_fdb() -> None:
                 issues.append(
                     "Queued mail was not sent because the mailbox is not connected for sending."
                 )
+                failed = True
             else:
                 allow_new = not tracker.needs_letters_warning(state)
                 tracker.send_all(
@@ -302,13 +305,30 @@ def run_fdb() -> None:
                     scheduled=True,
                 )
                 storage.save(state)
+        scanned = digest.load()
         try:
-            digest.scan_mailbox(state, digest.load(), digest.connect(state["profile"]))
+            digest.scan_mailbox(state, scanned, digest.connect(state["profile"]))
+            digest.save(scanned)
+            notify.after_scan(state, scanned)
         except Exception as error:  # noqa: BLE001 - the routine already finished
-            issues.append(f"The mailbox was not scanned: {digest.clean(error)}")
+            mailbox_issue = f"The mailbox was not scanned: {digest.clean(error)}"
+            issues.append(mailbox_issue)
+            notify.mailbox_failed(mailbox_issue)
     except Exception as error:  # noqa: BLE001 - keep the weekly slot from retrying every minute
         issues.append(digest.clean(error) or type(error).__name__)
-    _record(last_fdb_run=datetime.datetime.now().timestamp(), last_error=" ".join(issues))
+        failed = True
+    summary = " ".join(issues)
+    _record(last_fdb_run=datetime.datetime.now().timestamp(), last_error=summary)
+    if failed:
+        notify.job_failed(summary)
+        return
+    queued = len(list(records.unsent(storage.load())))
+    collected: list[dict[str, Any]] = []
+    digest.build(storage.load(), digest.load(), structured=collected)
+    actions = sum(1 for item in collected if not item.get("dismissed"))
+    notify.run_summary(
+        f"Prepared {queued} letter(s) waiting to send. {actions} action(s) need attention."
+    )
 
 
 def run_digest() -> None:
@@ -321,11 +341,14 @@ def run_digest() -> None:
         found = inbound.inbox(state)
         inbound.set_aside(state, found)
         storage.save(state)
+        notify.mailbox_ok()
     except Exception as error:  # noqa: BLE001 - report it in the digest
-        issues.append(
+        message = (
             f"Your mailbox was not read: {digest.clean(error)}. "
             f"If sign-in expired, run: {digest.CLI} connect-gmail"
         )
+        issues.append(message)
+        notify.mailbox_failed(message)
     pending = digest.load().get("pending_run_issues", [])
     if not issues:
         pending = [item for item in pending if not item.startswith("Your mailbox was not read:")]
@@ -336,10 +359,15 @@ def run_digest() -> None:
         stored = digest.load()
         stored.pop("pending_run_issues", None)
         digest.save(stored)
-    except Exception as problem:  # noqa: BLE001 - tell the fallback channel
+        notify.after_scan(storage.load(), stored)
+        collected: list[dict[str, Any]] = []
+        digest.build(storage.load(), stored, structured=collected)
+        actions = sum(1 for item in collected if not item.get("dismissed"))
+        notify.run_summary(f"The weekly digest was sent. {actions} action(s) need attention.")
+    except Exception as problem:  # noqa: BLE001 - tell this person their digest failed
         print(f"Could not send the weekly digest: {digest.clean(problem)}")
-        digest.fallback()
         error = digest.clean(problem) or type(problem).__name__
+        notify.job_failed(f"Could not send the weekly digest: {error}")
     _record(
         last_digest=datetime.datetime.now().timestamp(),
         last_error=error or " ".join(issues),

@@ -590,7 +590,12 @@ function ClientForm({
 export function Admin({
   user,
   changed,
-}: Readonly<{ user: string; changed: () => Promise<void> }>) {
+  demo = false,
+}: Readonly<{
+  user: string;
+  changed: () => Promise<void>;
+  demo?: boolean;
+}>) {
   const [list, setList] = useState<AdminPeople | null>(null);
   const [clients, setClients] = useState<MailClients | null>(null);
   const [settings, setSettings] = useState<InstanceSettings | null>(null);
@@ -644,6 +649,9 @@ export function Admin({
             Add people, set weekly run times, and manage instance settings.
             Other people's requests and mail stay private to them.
           </p>
+          {demo && (
+            <p className="muted">The demo does not save Admin changes.</p>
+          )}
         </div>
       </div>
       {error && (
@@ -785,7 +793,7 @@ export function Admin({
       )}
       {settings && (
         <InstanceForm
-          key={`${settings.url.value}:${String(settings.refresh_seconds.value)}:${String(settings.ntfy_token_set)}`}
+          key={`${settings.url.value}:${String(settings.refresh_seconds.value)}:${String(settings.notify_token_set)}:${settings.notify_transport.value}`}
           settings={settings}
           save={async (body) => {
             setSettings(

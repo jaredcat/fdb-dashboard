@@ -8,10 +8,11 @@ import sys
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from fuck_data_brokers import errors, inbound, storage
 
-from . import config, core, demo, digest, model, server
+from . import config, core, demo, digest, model, notify, server
 
 
 def parser() -> argparse.ArgumentParser:
@@ -75,24 +76,32 @@ def scheduled_digest() -> int:
             found = inbound.inbox(state)
             inbound.set_aside(state, found)
             storage.save(state)
+            notify.mailbox_ok()
         except Exception as error:  # noqa: BLE001 - report it in the digest
-            issues.append(
+            message = (
                 f"Your mailbox was not read: {digest.clean(error)}. "
                 f"If sign-in expired, run: {config.cli_name()} connect-gmail"
             )
+            issues.append(message)
+            notify.mailbox_failed(message)
         pending = digest.load().get("pending_run_issues", [])
         if not issues:
             pending = [i for i in pending if not i.startswith("Your mailbox was not read:")]
         issues = list(dict.fromkeys([*pending, *issues]))
         try:
             digest.run(send=True, issues=issues)
-        except Exception as error:  # noqa: BLE001 - tell the fallback channel
+        except Exception as error:  # noqa: BLE001 - tell this person their digest failed
             print(f"Could not send the weekly digest: {digest.clean(error)}")
-            digest.fallback()
+            notify.job_failed(f"Could not send the weekly digest: {digest.clean(error)}")
             return 1
         data = digest.load()
         data.pop("pending_run_issues", None)
         core.write_private(storage.record_file("digest.json"), data)
+        notify.after_scan(storage.load(), data)
+        collected: list[dict[str, Any]] = []
+        digest.build(storage.load(), data, structured=collected)
+        actions = sum(1 for item in collected if not item.get("dismissed"))
+        notify.run_summary(f"The weekly digest was sent. {actions} action(s) need attention.")
         return 1 if issues else 0
 
 

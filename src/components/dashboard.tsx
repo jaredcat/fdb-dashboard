@@ -23,6 +23,7 @@ import { Bootstrap } from "./join";
 import { MailboxSettings, MailResultNotice } from "./mailbox";
 import { Modal } from "./modal";
 import { Outbox } from "./outbox";
+import { NotifySettings } from "./notify";
 import { ScheduleSettings } from "./schedule";
 import { ProfileForm, ProfileNotice } from "./settings";
 import { CopyButton, External, keyed, LinkedText, safe } from "./shared";
@@ -156,7 +157,7 @@ export function App({
 
   let content = <Unavailable slug={slug} people={session.people} />;
   if (isAdminPage && session.admin)
-    content = <Admin user={session.user} changed={load} />;
+    content = <Admin user={session.user} changed={load} demo={session.demo} />;
   else if (person)
     content = (
       <Board
@@ -1343,6 +1344,7 @@ function Board({
                 }}
               />
               <ScheduleSettings base={base} expired={expired} />
+              <NotifySettings base={base} expired={expired} />
             </>
           )}
           {view === "brokers" && (

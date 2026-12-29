@@ -10,16 +10,20 @@ from typing import Any, cast
 from fuck_data_brokers import storage
 
 RESERVED = {"api", "assets", "login", "logout", "health", "actions", "favicon.ico", "internal"}
-# Pages of the web app that exist only with a config directory.
+# Pages of the web app that exist only with a config directory, plus the demo Admin page.
 PAGES = {"admin", "invite"}
 SLUG = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 PEOPLE, USERS, INVITES, INSTANCE = "people.json", "users.json", "invites.json", "instance.json"
 
 
+def demo() -> bool:
+    return os.environ.get("FDB_DASHBOARD_DEMO") == "1"
+
+
 def directory() -> Path | None:
     """The writable config directory, which turns on setup in the browser."""
     raw = os.environ.get("FDB_DASHBOARD_CONFIG_DIR", "").strip()
-    if not raw or os.environ.get("FDB_DASHBOARD_DEMO") == "1":
+    if not raw or demo():
         return None
     path = Path(raw)
     if not path.is_absolute():
@@ -29,6 +33,17 @@ def directory() -> Path | None:
 
 def managed() -> bool:
     return directory() is not None
+
+
+def admin_enabled() -> bool:
+    """The Admin page is on with a config directory, and read-only in the demo."""
+    return managed() or demo()
+
+
+def reserved_pages() -> set[str]:
+    if managed():
+        return PAGES
+    return {"admin"} if demo() else set()
 
 
 def data_directory() -> Path:
@@ -95,8 +110,14 @@ def write(name: str, value: dict[str, Any]) -> None:
     path = directory()
     if not path:
         raise ValueError("FDB_DASHBOARD_CONFIG_DIR is not set.")
-    with storage.private_output(path / name) as out:
-        out.write(json.dumps(value, indent=2).encode() + b"\n")
+    try:
+        with storage.private_output(path / name) as out:
+            out.write(json.dumps(value, indent=2).encode() + b"\n")
+    except OSError:
+        from . import notify
+
+        notify.startup_error(f"The config file {name} could not be saved.")
+        raise
 
 
 def oauth_client(provider: str) -> dict[str, str]:
@@ -134,7 +155,7 @@ def _names(value: object) -> bool:
 
 def parse(data: dict[str, Any]) -> dict[str, dict[str, Any]]:
     # Without a config directory these names stay free for people who already use them.
-    reserved = RESERVED | PAGES if managed() else RESERVED
+    reserved = RESERVED | reserved_pages()
     result: dict[str, dict[str, Any]] = {}
     homes: set[str] = set()
     for slug, entry in data.items():
@@ -189,16 +210,20 @@ def public_url() -> str:
     return setting("FDB_DASHBOARD_URL", "url").rstrip("/")
 
 
-def ntfy_url() -> str:
-    return setting("NTFY_URL", "ntfy_url").rstrip("/")
+def notify_transport() -> str:
+    return setting("NOTIFY_TRANSPORT", "notify_transport")
 
 
-def ntfy_topic() -> str:
-    return setting("NTFY_TOPIC", "ntfy_topic")
+def notify_url() -> str:
+    return setting("NOTIFY_URL", "notify_url").rstrip("/")
 
 
-def ntfy_token() -> str:
-    return setting("NTFY_TOKEN", "ntfy_token")
+def notify_topic() -> str:
+    return setting("NOTIFY_TOPIC", "notify_topic")
+
+
+def notify_token() -> str:
+    return setting("NOTIFY_TOKEN", "notify_token")
 
 
 def refresh_seconds() -> int:

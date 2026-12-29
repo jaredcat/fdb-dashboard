@@ -20,7 +20,7 @@ from fuck_data_brokers import (
     tracker,
 )
 
-from . import actions, brokers, core, demo, digest, outbox, results
+from . import actions, brokers, core, demo, digest, notify, outbox, results
 from .core import Unavailable
 
 REPLY_WORDS = {
@@ -411,11 +411,16 @@ def refresh() -> dict[str, str]:
                 "Could not check the mailbox for new replies. Check the mailbox connection."
             )
             digest.save(data)
+            notify.mailbox_failed(data["scan_error"])
             if not isinstance(error, errors.Oops):
                 print(f"Mailbox check failed: {type(error).__name__}", flush=True)
             raise Unavailable(data["scan_error"], 503) from None
         data.pop("scan_error", None)
         if missing:
             data["scan_error"] = inbound.MISSING_FOLDERS + ", ".join(missing)
+            digest.save(data)
+            notify.mailbox_failed(data["scan_error"])
+            return {"message": "Mailbox checked for new replies."}
         digest.save(data)
+        notify.after_scan(state, data)
         return {"message": "Mailbox checked for new replies."}

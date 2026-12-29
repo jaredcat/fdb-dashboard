@@ -75,11 +75,11 @@ Setting `FDB_DASHBOARD_CONFIG_DIR` to a writable directory turns on the **Admin*
 1. **Add a person.** Choose a name and page address. Tick **This is my own dashboard** for yourself.
 2. **Send the invite link.** Anyone else gets a link where they choose a username and password. It works once and expires after 7 days. Creating another link for the same person cancels the earlier one. With single sign-on or a proxy, enter usernames or groups instead.
 3. **Set up mailbox sign-in** if people will use Gmail or Microsoft. The page shows the redirect address and the steps. App passwords need no setup.
-4. **Save instance settings** such as the public address, mailbox check interval, and digest notifications, unless those values are already set in the environment.
+4. **Save instance settings** such as the public address, mailbox check interval, and operator alerts, unless those values are already set in the environment.
 
 Use **Edit** on a person to change who can open their dashboard. With passwords, list local usernames. With single sign-on or a proxy, list usernames, groups, or both. Use **Schedule** to set that person's weekly FDB run. The run stays off until someone turns it on. It prepares letters and does not send them unless that person turns on automatic sending in **Settings**.
 
-Each person can also set their own weekly run under **Settings**. The digest goes out 48 hours after the FDB run by default, so the first broker replies can arrive first.
+Each person can also set their own weekly run under **Settings**. The digest goes out 48 hours after the FDB run by default, so the first broker replies can arrive first. **Notifications** on that page send alerts to that person's own ntfy, Gotify, or webhook destination. Each person chooses which alerts they want: mailbox problems, new replies that need action, scheduled job failures, and weekly run summaries. Those alerts never go to the administrator's channel. The administrator's **Operator alerts** setting is only for server problems such as a background loop failing or config files that cannot be saved.
 
 Administrators see each person's name, access, whether setup is finished, and when FDB last ran. They cannot open another person's dashboard unless that person lists them, and they cannot invite someone to a dashboard that already has a user. Whoever runs the server can still read its files.
 
@@ -242,9 +242,10 @@ The proxy must remove incoming identity headers and set the header itself after 
 | `FDB_DASHBOARD_ALLOW_PRIVATE_MAIL`   | `false`                | Allow SMTP and IMAP servers on private or local addresses                                                          |
 | `FDB_SCHEDULED_SEND`                 | `false`                | Set when another job sends queued mail; changes digest wording                                                     |
 | `FDB_CLI`                            | built in               | Command name shown in digest instructions                                                                          |
-| `NTFY_URL`                           | unset                  | ntfy server told when a scheduled digest cannot be sent                                                            |
-| `NTFY_TOPIC`                         | unset                  | ntfy topic                                                                                                         |
-| `NTFY_TOKEN`                         | unset                  | ntfy access token; all three are needed                                                                            |
+| `NOTIFY_TRANSPORT`                   | unset                  | Operator alert transport: `ntfy`, `gotify`, or `webhook`. Admin can save this when the variable is unset           |
+| `NOTIFY_URL`                         | unset                  | Operator ntfy or Gotify server, or webhook address                                                                 |
+| `NOTIFY_TOPIC`                       | unset                  | ntfy topic for operator alerts                                                                                     |
+| `NOTIFY_TOKEN`                       | unset                  | Token for the operator alert destination                                                                           |
 
 The dashboard uses the upstream tool's credential storage. It also supports a `gmail-credentials.json` file in a person's data directory for container deployments that store Gmail credentials there.
 

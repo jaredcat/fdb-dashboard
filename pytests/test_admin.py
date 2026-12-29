@@ -476,9 +476,12 @@ class Files(Managed):
         self.save("instance.json", {"oauth": {"gmail": {"client_id": GMAIL, "client_secret": "x"}}})
         os.environ["FDB_DASHBOARD_DEMO"] = "1"
         self.assertFalse(config.managed())
+        self.assertTrue(config.admin_enabled())
         self.assertEqual(config.oauth_client("gmail"), {})
         with self.assertRaises(ValueError):
             config.write("people.json", {})
+        with self.assertRaisesRegex(ValueError, "admin"):
+            config.parse({"admin": {"home": str(self.data)}})
 
 
 class Fixes(Base):

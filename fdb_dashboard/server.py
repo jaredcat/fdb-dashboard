@@ -32,6 +32,7 @@ from . import (
     demo,
     mailsetup,
     model,
+    notify,
     oidc,
     onboarding,
     schedule,
@@ -134,7 +135,7 @@ class Auth:
     def adopt(self, people: dict[str, Any]) -> None:
         """Let the sign-in provider know the current pages and groups."""
         if self.mode == "oidc":
-            self.oidc.slugs = set(people) | ({"admin"} if config.managed() else set())
+            self.oidc.slugs = set(people) | ({"admin"} if config.admin_enabled() else set())
             self.oidc.groups = {g for person in people.values() for g in person.get("groups", [])}
 
     def _users(self) -> dict[str, str]:
@@ -164,7 +165,7 @@ class Auth:
         return users
 
     def is_admin(self, user: str | None) -> bool:
-        return config.managed() and user in self.admins
+        return config.admin_enabled() and user in self.admins
 
     def add_account(self, name: str, password: str) -> None:
         hashed = hash_password(password)
@@ -460,10 +461,10 @@ class Handler(BaseHTTPRequestHandler):
         return self.signed_in(server, path, user, groups)
 
     def signed_in(self, server: Server, path: str, user: str, groups: list[str]) -> None:
-        if path.startswith("/api/admin/") and config.managed():
+        if path.startswith("/api/admin/") and config.admin_enabled():
             return self.admin(path.removeprefix("/api/admin/"), user)
         match = re.fullmatch(
-            r"/api/people/([^/]+)(?:/(refresh|action|command|brokers|profile|schedule|mail|mail/oauth/start|mail/smtp|mail/disconnect|email/[^/]+))?",
+            r"/api/people/([^/]+)(?:/(refresh|action|command|brokers|profile|schedule|notify|mail|mail/oauth/start|mail/smtp|mail/disconnect|email/[^/]+))?",
             path,
         )
         if not match:
@@ -543,6 +544,8 @@ class Handler(BaseHTTPRequestHandler):
                 200,
                 server.run_for(slug, lambda: schedule.save_settings(self.body(), auto_send=True)),
             )
+        if self.command == "POST" and operation == "notify":
+            return self.send(200, server.run_for(slug, lambda: notify.save_settings(self.body())))
         if self.command == "POST" and operation == "profile":
             values = onboarding.check(self.body())
             if not values["accept_policy"] and not Path(server.people[slug]["home"]).is_dir():
@@ -573,6 +576,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, server.run_for(slug, onboarding.get, missing=onboarding.empty))
         if operation == "schedule":
             return self.send(200, server.run_for(slug, schedule.view, missing=schedule.blank))
+        if operation == "notify":
+            return self.send(200, server.run_for(slug, notify.view, missing=notify.blank))
         if operation.startswith("email/"):
             key = urllib.parse.unquote(operation[6:])
             return self.send(
@@ -585,6 +590,8 @@ class Handler(BaseHTTPRequestHandler):
         server = cast("Server", self.server)
         if not server.auth.is_admin(user):
             raise Unavailable("Only an administrator can do this.", 403)
+        if self.command == "POST" and demo.active():
+            raise Unavailable("The demo does not save Admin changes.", 400)
         base = self.mail_base()
         if self.command in ("GET", "HEAD"):
             if operation == "people":
@@ -739,42 +746,54 @@ class Handler(BaseHTTPRequestHandler):
 def refresh_periodically(server: Server, stop: threading.Event) -> None:
     waited = 0
     while not stop.wait(1):
-        seconds = config.refresh_seconds()
-        if seconds <= 0:
-            waited = 0
-            continue
-        waited += 1
-        if waited < seconds:
-            continue
-        waited = 0
-        for slug, person in server.people.items():
-            if not (Path(person["home"]) / "state.json").exists():
+        try:
+            seconds = config.refresh_seconds()
+            if seconds <= 0:
+                waited = 0
                 continue
-            try:
-                server.run_for(slug, model.refresh)
-            except Exception as error:  # noqa: BLE001 - keep checking the others
-                status = getattr(error, "status", type(error).__name__)
-                print(f"Periodic mailbox check failed for {slug} ({status}).", flush=True)
+            waited += 1
+            if waited < seconds:
+                continue
+            waited = 0
+            for slug, person in server.people.items():
+                if not (Path(person["home"]) / "state.json").exists():
+                    continue
+                try:
+                    server.run_for(slug, model.refresh)
+                except Exception as error:  # noqa: BLE001 - keep checking the others
+                    status = getattr(error, "status", type(error).__name__)
+                    print(f"Periodic mailbox check failed for {slug} ({status}).", flush=True)
+        except Exception:  # noqa: BLE001 - the loop itself failed
+            print("Periodic mailbox check loop failed.", flush=True)
+            notify.loop_failed("mailbox check")
 
 
 def run_schedules(server: Server, stop: threading.Event) -> None:
     while not stop.wait(60):
-        if demo.active():
-            continue
-        for slug, person in server.people.items():
-            if not (Path(person["home"]) / "state.json").exists():
+        try:
+            if demo.active():
                 continue
-            try:
-                server.run_for(slug, schedule.tick)
-            except Exception as error:  # noqa: BLE001 - keep running the others
-                status = getattr(error, "status", type(error).__name__)
-                print(f"Scheduled run failed for {slug} ({status}).", flush=True)
+            for slug, person in server.people.items():
+                if not (Path(person["home"]) / "state.json").exists():
+                    continue
+                try:
+                    server.run_for(slug, schedule.tick)
+                except Exception as error:  # noqa: BLE001 - keep running the others
+                    status = getattr(error, "status", type(error).__name__)
+                    print(f"Scheduled run failed for {slug} ({status}).", flush=True)
+        except Exception:  # noqa: BLE001 - the loop itself failed
+            print("Scheduled run loop failed.", flush=True)
+            notify.loop_failed("scheduled run")
 
 
 def serve(host: str | None = None, port: int | str | None = None) -> int:
     host = host or os.environ.get("FDB_DASHBOARD_HOST", "127.0.0.1")
     port = int(port or os.environ.get("FDB_DASHBOARD_PORT", "8081"))
-    server = Server((host, port))
+    try:
+        server = Server((host, port))
+    except (OSError, ValueError) as error:
+        notify.startup_error(str(error))
+        raise
     stop = threading.Event()
     threading.Thread(target=refresh_periodically, args=(server, stop), daemon=True).start()
     if not demo.active():

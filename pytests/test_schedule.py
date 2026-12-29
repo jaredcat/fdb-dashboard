@@ -155,16 +155,19 @@ class AdminSchedule(Managed):
                 "url": "https://dashboard.example.com",
                 "refresh_seconds": 600,
                 "allow_private_mail": True,
-                "ntfy_url": "https://ntfy.example.com",
-                "ntfy_topic": "fdb",
-                "ntfy_token": "secret-token",
+                "notify_transport": "ntfy",
+                "notify_url": "https://ntfy.example.com",
+                "notify_topic": "fdb",
+                "notify_token": "secret-token",
+                "notify_events": {"loop_failed": True, "startup_error": True},
             },
             cookie,
         )[1]
         self.assertEqual(saved_settings["url"]["value"], "https://dashboard.example.com")
         self.assertEqual(saved_settings["refresh_seconds"]["value"], 600)
         self.assertTrue(saved_settings["allow_private_mail"]["value"])
-        self.assertTrue(saved_settings["ntfy_token_set"])
+        self.assertEqual(saved_settings["notify_transport"]["value"], "ntfy")
+        self.assertTrue(saved_settings["notify_token_set"])
         self.assertNotIn("secret-token", json.dumps(saved_settings))
         self.assertEqual(config.public_url(), "https://dashboard.example.com")
         self.assertEqual(config.refresh_seconds(), 600)
@@ -179,16 +182,18 @@ class AdminSchedule(Managed):
                 "url": "https://other.example.com",
                 "refresh_seconds": 600,
                 "allow_private_mail": True,
-                "ntfy_url": "https://ntfy.example.com",
-                "ntfy_topic": "fdb",
-                "ntfy_token": "",
+                "notify_transport": "ntfy",
+                "notify_url": "https://ntfy.example.com",
+                "notify_topic": "fdb",
+                "notify_token": "",
+                "notify_events": {"loop_failed": True, "startup_error": True},
             },
             cookie,
         )
         self.assertEqual(refused[0], 409)
 
         self.assertEqual(self.request(SETTINGS, cookie="")[0], 401)
-        self.assertTrue(admin.settings()["ntfy_token_set"])
+        self.assertTrue(admin.settings()["notify_token_set"])
         os.environ.pop("FDB_DASHBOARD_URL", None)
 
 
@@ -201,9 +206,11 @@ class LiveUrl(Managed):
                 "url": "https://dashboard.example.com",
                 "refresh_seconds": 1800,
                 "allow_private_mail": False,
-                "ntfy_url": "",
-                "ntfy_topic": "",
-                "ntfy_token": "",
+                "notify_transport": "",
+                "notify_url": "",
+                "notify_topic": "",
+                "notify_token": "",
+                "notify_events": {"loop_failed": True, "startup_error": True},
             },
             cookie,
         )

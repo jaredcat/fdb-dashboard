@@ -16,7 +16,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-from . import config, mailsetup, schedule
+from . import config, mailsetup, notify, schedule
 from .core import Unavailable
 
 if TYPE_CHECKING:
@@ -383,10 +383,17 @@ def settings() -> dict[str, Any]:
             "value": config.allow_private_mail(),
             "managed": private_managed,
         },
-        "ntfy_url": _shown("NTFY_URL", "ntfy_url"),
-        "ntfy_topic": _shown("NTFY_TOPIC", "ntfy_topic"),
-        "ntfy_token_set": bool(config.ntfy_token()),
-        "ntfy_managed": _flag("NTFY_URL") or _flag("NTFY_TOPIC") or _flag("NTFY_TOKEN"),
+        "notify_transport": _shown("NOTIFY_TRANSPORT", "notify_transport"),
+        "notify_url": _shown("NOTIFY_URL", "notify_url"),
+        "notify_topic": _shown("NOTIFY_TOPIC", "notify_topic"),
+        "notify_token_set": bool(config.notify_token()),
+        "notify_managed": (
+            _flag("NOTIFY_TRANSPORT")
+            or _flag("NOTIFY_URL")
+            or _flag("NOTIFY_TOPIC")
+            or _flag("NOTIFY_TOKEN")
+        ),
+        "notify_events": notify.instance_events(),
     }
 
 
@@ -405,24 +412,40 @@ def _url(value: str, *, local_http: bool) -> str:
     raise Unavailable("Use an HTTPS address, or HTTP on this computer.", 400)
 
 
+def _notify_fields(body: dict[str, Any]) -> tuple[str, str, str, str, dict[str, bool]]:
+    transport = _text(body, "notify_transport", 20)
+    if transport not in notify.TRANSPORTS:
+        raise Unavailable("Choose ntfy, Gotify, a webhook, or leave notifications off.", 400)
+    webhook = transport == "webhook"
+    url = notify.check_url(_text(body, "notify_url", 500), webhook=webhook)
+    topic = _text(body, "notify_topic", 200)
+    token = _text(body, "notify_token", 500)
+    events = notify.check_events({"events": body.get("notify_events", {})}, notify.OPERATOR_EVENTS)
+    if transport == "ntfy" and (not url or not topic):
+        raise Unavailable("Enter the ntfy server and topic.", 400)
+    if transport == "gotify" and not url:
+        raise Unavailable("Enter the Gotify server address.", 400)
+    if transport == "webhook" and not url:
+        raise Unavailable("Enter the webhook address.", 400)
+    if not transport:
+        url, topic, token = "", "", ""
+    return transport, url, topic, token, events
+
+
 def save_settings(server: "Server", body: dict[str, Any]) -> dict[str, Any]:
     _only(
         body,
         "url",
         "refresh_seconds",
         "allow_private_mail",
-        "ntfy_url",
-        "ntfy_topic",
-        "ntfy_token",
+        "notify_transport",
+        "notify_url",
+        "notify_topic",
+        "notify_token",
+        "notify_events",
     )
     url = _url(_text(body, "url", 300), local_http=True)
-    ntfy_url = _text(body, "ntfy_url", 300).rstrip("/")
-    if ntfy_url:
-        parsed = urllib.parse.urlsplit(ntfy_url)
-        if parsed.scheme not in ("https", "http") or not parsed.netloc:
-            raise Unavailable("Enter the ntfy server address.", 400)
-    topic = _text(body, "ntfy_topic", 200)
-    token = _text(body, "ntfy_token", 500)
+    transport, notify_url, topic, token, events = _notify_fields(body)
     refresh = body.get("refresh_seconds")
     private = body.get("allow_private_mail")
     if type(refresh) is not int or refresh < 0 or refresh > 86400:
@@ -433,30 +456,34 @@ def save_settings(server: "Server", body: dict[str, Any]) -> dict[str, Any]:
         "url": ("FDB_DASHBOARD_URL", url),
         "refresh_seconds": ("FDB_DASHBOARD_REFRESH_SECONDS", refresh),
         "allow_private_mail": ("FDB_DASHBOARD_ALLOW_PRIVATE_MAIL", private),
-        "ntfy_url": ("NTFY_URL", ntfy_url),
-        "ntfy_topic": ("NTFY_TOPIC", topic),
-        "ntfy_token": ("NTFY_TOKEN", token),
+        "notify_transport": ("NOTIFY_TRANSPORT", transport),
+        "notify_url": ("NOTIFY_URL", notify_url),
+        "notify_topic": ("NOTIFY_TOPIC", topic),
+        "notify_token": ("NOTIFY_TOKEN", token),
     }
     with _changing(server):
         instance = config.read(config.INSTANCE)
         stored: dict[str, Any] = dict(instance.get("settings", {}))
         for key, (env_name, value) in managed.items():
             if config.env_text(env_name):
-                if key == "ntfy_token" and not value:
+                if key == "notify_token" and not value:
                     continue
-                current = settings()[key]["value"] if key != "ntfy_token" else None
+                current = settings()[key]["value"] if key != "notify_token" else None
                 if key == "refresh_seconds":
                     current = config.refresh_seconds()
                 elif key == "allow_private_mail":
                     current = config.allow_private_mail()
-                if key != "ntfy_token" and value != current:
+                if key != "notify_token" and value != current:
                     raise Unavailable("This setting is set by the server's environment.", 409)
                 continue
-            if key == "ntfy_token":
+            if key == "notify_token":
                 if value:
                     stored[key] = value
+                elif not transport:
+                    stored.pop(key, None)
                 continue
             stored[key] = value
+        stored["notify_events"] = events
         config.write(config.INSTANCE, {**instance, "settings": stored})
     return settings()
 

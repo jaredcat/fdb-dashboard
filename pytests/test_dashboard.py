@@ -109,6 +109,7 @@ class Api(Base):
         self.assertEqual(self.request("/assets/app.js")[0], 200)
         self.assertEqual(self.request("/assets/../../users.json")[0], 404)
         self.assertEqual(self.request("/health")[1], {"ok": True})
+        self.assertEqual(self.request("/admin")[0], 200)
 
     def test_access(self) -> None:
         status, session, _ = self.request("/api/session")
@@ -128,6 +129,46 @@ class Api(Base):
         sam = self.login("sam", "another-password-long")
         self.assertEqual(self.request("/api/people/sam", cookie=sam)[0], 200)
         self.assertEqual(self.request("/api/people/john/email/mail-00000003", cookie=sam)[0], 404)
+
+    def test_demo_admin_is_read_only(self) -> None:
+        admin = self.login()
+        session = self.request("/api/session", cookie=admin)[1]
+        self.assertTrue(session["admin"])
+        self.assertTrue(session["demo"])
+        status, listed, _ = self.request("/api/admin/people", cookie=admin)
+        self.assertEqual(status, 200, listed)
+        self.assertEqual({person["slug"] for person in listed["people"]}, {"john", "sam"})
+        self.assertEqual(self.request("/api/admin/settings", cookie=admin)[0], 200)
+        self.assertEqual(self.request("/api/admin/oauth-client", cookie=admin)[0], 200)
+        self.assertEqual(self.request("/api/admin/schedule?slug=john", cookie=admin)[0], 200)
+        created = {"slug": "pat", "name": "Pat", "users": ["admin"], "groups": []}
+        status, body, _ = self.request("/api/admin/people", created, admin)
+        self.assertEqual((status, body["error"]), (400, "The demo does not save Admin changes."))
+        self.assertEqual(
+            self.request("/api/admin/access", {"slug": "john", "users": ["admin"]}, admin)[0],
+            400,
+        )
+        self.assertEqual(self.request("/api/admin/invite", {"slug": "john"}, admin)[0], 400)
+        self.assertEqual(
+            self.request(
+                "/api/admin/settings",
+                {
+                    "url": "",
+                    "refresh_seconds": 1800,
+                    "allow_private_mail": False,
+                    "notify_transport": "",
+                    "notify_url": "",
+                    "notify_topic": "",
+                    "notify_token": "",
+                    "notify_events": {"loop_failed": True, "startup_error": True},
+                },
+                admin,
+            )[0],
+            400,
+        )
+        sam = self.login("sam", "another-password-long")
+        self.assertFalse(self.request("/api/session", cookie=sam)[1]["admin"])
+        self.assertEqual(self.request("/api/admin/people", cookie=sam)[0], 403)
 
     def test_versions(self) -> None:
         self.assertIsNone(self.request("/api/session")[1]["versions"])

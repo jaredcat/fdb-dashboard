@@ -2,6 +2,33 @@ import React, { useState } from "react";
 
 import type { InstanceSettings } from "../lib/types";
 
+function destination(transport: string) {
+  if (transport === "webhook")
+    return {
+      label: "Webhook address",
+      placeholder: "https://hooks.example.com/fdb",
+    };
+  if (transport === "gotify")
+    return {
+      label: "Gotify server",
+      placeholder: "https://gotify.example.com",
+    };
+  return { label: "ntfy server", placeholder: "https://ntfy.example.com" };
+}
+
+const alerts: [keyof InstanceSettings["notify_events"], string, string][] = [
+  [
+    "loop_failed",
+    "Background jobs failed",
+    "The mailbox check or scheduled-run loop stopped or raised an error.",
+  ],
+  [
+    "startup_error",
+    "Server could not start or save config",
+    "The config or data directory could not be read or written.",
+  ],
+];
+
 export function InstanceForm({
   settings,
   save,
@@ -16,9 +43,11 @@ export function InstanceForm({
   const [privateMail, setPrivateMail] = useState(
     settings.allow_private_mail.value,
   );
-  const [ntfyUrl, setNtfyUrl] = useState(settings.ntfy_url.value);
-  const [ntfyTopic, setNtfyTopic] = useState(settings.ntfy_topic.value);
-  const [ntfyToken, setNtfyToken] = useState("");
+  const [transport, setTransport] = useState(settings.notify_transport.value);
+  const [notifyUrl, setNotifyUrl] = useState(settings.notify_url.value);
+  const [topic, setTopic] = useState(settings.notify_topic.value);
+  const [token, setToken] = useState("");
+  const [events, setEvents] = useState(settings.notify_events);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -31,11 +60,13 @@ export function InstanceForm({
         url: url.trim(),
         refresh_seconds: Number(refresh),
         allow_private_mail: privateMail,
-        ntfy_url: ntfyUrl.trim(),
-        ntfy_topic: ntfyTopic.trim(),
-        ntfy_token: ntfyToken.trim(),
+        notify_transport: transport,
+        notify_url: notifyUrl.trim(),
+        notify_topic: topic.trim(),
+        notify_token: token.trim(),
+        notify_events: events,
       });
-      setNtfyToken("");
+      setToken("");
     } catch (error_) {
       setError((error_ as Error).message);
     } finally {
@@ -116,56 +147,93 @@ export function InstanceForm({
                 : "Leave this off unless SMTP or IMAP runs on your own network."}
             </span>
           </label>
-          <div className="profile-grid">
-            <label className="field">
-              <span>ntfy server</span>
-              <input
-                name="instance-ntfy-url"
-                autoComplete="off"
-                spellCheck={false}
-                placeholder="https://ntfy.example.com"
-                value={ntfyUrl}
-                disabled={settings.ntfy_managed}
-                onChange={(event) => {
-                  setNtfyUrl(event.target.value);
-                }}
-              />
-            </label>
-            <label className="field">
-              <span>ntfy topic</span>
-              <input
-                name="instance-ntfy-topic"
-                autoComplete="off"
-                spellCheck={false}
-                value={ntfyTopic}
-                disabled={settings.ntfy_managed}
-                onChange={(event) => {
-                  setNtfyTopic(event.target.value);
-                }}
-              />
-            </label>
-          </div>
           <label className="field">
-            <span>ntfy token</span>
-            <input
-              type="password"
-              name="instance-ntfy-token"
-              autoComplete="new-password"
-              placeholder={
-                settings.ntfy_token_set ? "Saved. Leave empty to keep it" : ""
-              }
-              value={ntfyToken}
-              disabled={settings.ntfy_managed}
+            <span>Operator alerts</span>
+            <select
+              name="instance-notify-transport"
+              value={transport}
+              disabled={settings.notify_managed}
               onChange={(event) => {
-                setNtfyToken(event.target.value);
+                setTransport(event.target.value);
               }}
-            />
+            >
+              <option value="">Off</option>
+              <option value="ntfy">ntfy</option>
+              <option value="gotify">Gotify</option>
+              <option value="webhook">Webhook</option>
+            </select>
             <small className="muted">
-              {settings.ntfy_managed
+              {settings.notify_managed
                 ? "Set by the server environment."
-                : "Used when a scheduled digest cannot be sent. All three ntfy fields are needed."}
+                : "Server problems the administrator must fix. Personal mailbox, reply, and schedule alerts stay on each person's Settings page."}
             </small>
           </label>
+          {transport && (
+            <>
+              <label className="field">
+                <span>{destination(transport).label}</span>
+                <input
+                  name="instance-notify-url"
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder={destination(transport).placeholder}
+                  value={notifyUrl}
+                  disabled={settings.notify_managed}
+                  onChange={(event) => {
+                    setNotifyUrl(event.target.value);
+                  }}
+                />
+              </label>
+              {transport === "ntfy" && (
+                <label className="field">
+                  <span>ntfy topic</span>
+                  <input
+                    name="instance-notify-topic"
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={topic}
+                    disabled={settings.notify_managed}
+                    onChange={(event) => {
+                      setTopic(event.target.value);
+                    }}
+                  />
+                </label>
+              )}
+              <label className="field">
+                <span>
+                  {transport === "gotify" ? "Gotify app token" : "Access token"}
+                </span>
+                <input
+                  type="password"
+                  name="instance-notify-token"
+                  autoComplete="new-password"
+                  placeholder={
+                    settings.notify_token_set
+                      ? "Saved. Leave empty to keep it"
+                      : ""
+                  }
+                  value={token}
+                  disabled={settings.notify_managed}
+                  onChange={(event) => {
+                    setToken(event.target.value);
+                  }}
+                />
+              </label>
+              {alerts.map(([key, title, hint]) => (
+                <label className="policy choices" key={key}>
+                  <input
+                    type="checkbox"
+                    checked={events[key]}
+                    onChange={(event) => {
+                      setEvents({ ...events, [key]: event.target.checked });
+                    }}
+                  />
+                  <strong>{title}</strong>
+                  <span className="muted">{hint}</span>
+                </label>
+              ))}
+            </>
+          )}
         </fieldset>
         {error && (
           <p className="error" role="alert">

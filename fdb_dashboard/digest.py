@@ -10,7 +10,6 @@ import os
 import re
 import time
 import urllib.parse
-import urllib.request
 from collections.abc import Sequence
 from email.message import EmailMessage
 from typing import Any
@@ -934,27 +933,3 @@ def dismiss(keys: list[str]) -> int:
         save(data)
     print("Dismissed from future digests: " + ", ".join(keys))
     return 0
-
-
-def fallback() -> None:
-    token = config.ntfy_token()
-    topic = config.ntfy_topic()
-    base = config.ntfy_url()
-    if not token or not topic or not base:
-        return
-    request = urllib.request.Request(  # noqa: S310 - operator-set NTFY_URL
-        f"{base.rstrip('/')}/{topic}",
-        data=(
-            "The weekly data broker digest could not be sent. "
-            f"Check the scheduled job and reconnect Gmail if needed: {CLI} connect-gmail"
-        ).encode(),
-        headers={
-            "Authorization": "Bearer " + token,
-            "Title": "Data broker digest failed",
-        },
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=15):  # noqa: S310 - operator-set NTFY_URL
-            pass
-    except Exception as problem:  # noqa: BLE001 - report failures through notifications
-        print(f"Fallback notification failed: {problem}")

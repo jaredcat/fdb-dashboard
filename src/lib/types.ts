@@ -252,10 +252,27 @@ export interface InstanceSettings {
   url: ManagedValue<string>;
   refresh_seconds: ManagedValue<number>;
   allow_private_mail: ManagedValue<boolean>;
-  ntfy_url: ManagedValue<string>;
-  ntfy_topic: ManagedValue<string>;
-  ntfy_token_set: boolean;
-  ntfy_managed: boolean;
+  notify_transport: ManagedValue<string>;
+  notify_url: ManagedValue<string>;
+  notify_topic: ManagedValue<string>;
+  notify_token_set: boolean;
+  notify_managed: boolean;
+  notify_events: {
+    loop_failed: boolean;
+    startup_error: boolean;
+  };
+}
+export interface PersonNotify {
+  transport: string;
+  url: string;
+  topic: string;
+  token_set: boolean;
+  events: {
+    mailbox_expired: boolean;
+    actionable_reply: boolean;
+    job_failed: boolean;
+    run_summary: boolean;
+  };
 }
 export interface AdminPeople {
   mode: string;
