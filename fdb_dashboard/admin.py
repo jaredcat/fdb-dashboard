@@ -28,6 +28,7 @@ GMAIL_ID = re.compile(r"[A-Za-z0-9._-]+\.apps\.googleusercontent\.com")
 GRAPH_ID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 VARIABLES = {"gmail": "FDB_GMAIL_CLIENT_ID", "graph": "FDB_GRAPH_CLIENT_ID"}
 USED = "admin.invite_used"
+MISSING_PERSON = "admin.missing_person"
 
 
 def _environment(provider: str) -> str:
@@ -206,7 +207,7 @@ def update(server: "Server", body: dict[str, Any]) -> dict[str, Any]:
         saved = config.read(config.PEOPLE)
         entry = saved.get(slug)
         if slug not in server.people or not isinstance(entry, dict):
-            raise Unavailable("admin.missing_person", 404)
+            raise Unavailable(MISSING_PERSON, 404)
         next_entry: dict[str, Any] = {**entry, "users": users}
         if server.auth.mode != "password":
             next_entry["groups"] = groups
@@ -226,7 +227,7 @@ def _save_people(server: "Server", saved: dict[str, Any]) -> None:
 def _check_invitable(server: "Server", slug: str) -> None:
     person = server.people.get(slug)
     if not person:
-        raise Unavailable("admin.missing_person", 404)
+        raise Unavailable(MISSING_PERSON, 404)
     if _has_login(server, person):
         raise Unavailable("admin.already_user", 409)
     for other in server.people.values():
@@ -415,6 +416,34 @@ def _notify_fields(body: dict[str, Any]) -> tuple[str, str, str, str, dict[str, 
     return transport, url, topic, token, events
 
 
+def _current_setting(key: str) -> Any:
+    if key == "refresh_seconds":
+        return config.refresh_seconds()
+    if key == "allow_private_mail":
+        return config.allow_private_mail()
+    if key == "notify_token":
+        return None
+    return settings()[key]["value"]
+
+
+def _apply_setting(
+    stored: dict[str, Any], key: str, env_name: str, value: Any, transport: str
+) -> None:
+    if config.env_text(env_name):
+        if key == "notify_token" and not value:
+            return
+        if key != "notify_token" and value != _current_setting(key):
+            raise Unavailable("admin.setting_managed", 409)
+        return
+    if key == "notify_token":
+        if value:
+            stored[key] = value
+        elif not transport:
+            stored.pop(key, None)
+        return
+    stored[key] = value
+
+
 def save_settings(server: "Server", body: dict[str, Any]) -> dict[str, Any]:
     _only(
         body,
@@ -448,24 +477,7 @@ def save_settings(server: "Server", body: dict[str, Any]) -> dict[str, Any]:
         instance = config.read(config.INSTANCE)
         stored: dict[str, Any] = dict(instance.get("settings", {}))
         for key, (env_name, value) in managed.items():
-            if config.env_text(env_name):
-                if key == "notify_token" and not value:
-                    continue
-                current = settings()[key]["value"] if key != "notify_token" else None
-                if key == "refresh_seconds":
-                    current = config.refresh_seconds()
-                elif key == "allow_private_mail":
-                    current = config.allow_private_mail()
-                if key != "notify_token" and value != current:
-                    raise Unavailable("admin.setting_managed", 409)
-                continue
-            if key == "notify_token":
-                if value:
-                    stored[key] = value
-                elif not transport:
-                    stored.pop(key, None)
-                continue
-            stored[key] = value
+            _apply_setting(stored, key, env_name, value, transport)
         stored["notify_events"] = events
         config.write(config.INSTANCE, {**instance, "settings": stored})
     return settings()
@@ -473,7 +485,7 @@ def save_settings(server: "Server", body: dict[str, Any]) -> dict[str, Any]:
 
 def person_schedule(server: "Server", slug: str) -> dict[str, Any]:
     if slug not in server.people:
-        raise Unavailable("admin.missing_person", 404)
+        raise Unavailable(MISSING_PERSON, 404)
     return cast(dict[str, Any], server.run_for(slug, schedule.view, missing=schedule.blank))
 
 
@@ -481,7 +493,7 @@ def save_person_schedule(server: "Server", body: dict[str, Any]) -> dict[str, An
     slug = _text(body, "slug")
     rest = {key: value for key, value in body.items() if key != "slug"}
     if slug not in server.people:
-        raise Unavailable("admin.missing_person", 404)
+        raise Unavailable(MISSING_PERSON, 404)
     return cast(
         dict[str, Any],
         server.run_for(slug, lambda: schedule.save_settings(rest, auto_send=False)),

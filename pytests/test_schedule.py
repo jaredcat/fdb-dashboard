@@ -53,8 +53,8 @@ class PersonSchedule(Base):
         self.assertTrue(saved["fdb_enabled"])
         self.assertTrue(saved["scheduled"])
         self.assertFalse(saved["auto_send"])
-        self.assertEqual(
-            self.request(path, {**body(), "auto_send": True}, self.cookie)[1]["auto_send"], True
+        self.assertTrue(
+            self.request(path, {**body(), "auto_send": True}, self.cookie)[1]["auto_send"]
         )
         self.assertEqual(self.request(path, {**body(), "time": "9:00"}, self.cookie)[0], 400)
         self.assertEqual(self.request(path, {**body(), "limit": 0}, self.cookie)[0], 400)

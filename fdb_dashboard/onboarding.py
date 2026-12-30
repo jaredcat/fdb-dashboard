@@ -23,13 +23,14 @@ FLAGS = ("reply_only", "accept_policy", "setup")
 LONGEST = 200
 LONGEST_EMAILS = 2000
 LOCKED = "profile.locked"
+UNITED_STATES = "United States"
 
 
 def places() -> list[dict[str, str]]:
     groups = {key: name for name, keys in commands.BROKER_REGIONS.items() for key in keys}
-    groups.update(dict.fromkeys(laws.US_PLACES, "United States"))
+    groups.update(dict.fromkeys(laws.US_PLACES, UNITED_STATES))
     translated = {
-        "United States": i18n.t("place.united_states"),
+        UNITED_STATES: i18n.t("place.united_states"),
         "Europe": i18n.t("place.europe"),
         "Asia": i18n.t("place.asia"),
         "Elsewhere": i18n.t("place.elsewhere"),
@@ -43,7 +44,7 @@ def places() -> list[dict[str, str]]:
         for key, (label, _) in laws.PLACES.items()
     ]
     order = [
-        translated["United States"],
+        translated[UNITED_STATES],
         *[translated.get(name, name) for name in sorted(commands.BROKER_REGIONS)],
         translated["Elsewhere"],
     ]

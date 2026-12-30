@@ -166,6 +166,29 @@ def _defaults(profile: dict[str, Any], settings: dict[str, Any]) -> dict[str, st
     }
 
 
+def _managed_ready(profile: dict[str, Any]) -> bool:
+    try:
+        return mailbox.ready_to_send(profile)
+    except errors.Oops:
+        return False
+
+
+def _mailbox_problem(
+    profile: dict[str, Any],
+    settings: dict[str, Any],
+    broken: bool,
+    connected: bool,
+    managed: bool,
+) -> tuple[str, bool]:
+    if broken:
+        return i18n.t("mailbox.unreadable"), connected
+    if settings and settings["email"].lower() != profile["email"].lower():
+        return i18n.t("mailbox.other_address"), False
+    if settings and not connected and not managed:
+        return i18n.t("mailbox.reconnect"), connected
+    return "", connected
+
+
 def status(base: str) -> dict[str, Any]:
     with core.person():
         profile = _profile()
@@ -174,19 +197,9 @@ def status(base: str) -> dict[str, Any]:
         transport = str(settings.get("transport") or "")
         connected = bool(transport) and bool(_credential(settings))
         if managed:
-            try:
-                connected = mailbox.ready_to_send(profile)
-            except errors.Oops:
-                connected = False
+            connected = _managed_ready(profile)
             transport = transport or "smtp"
-        problem = ""
-        if broken:
-            problem = i18n.t("mailbox.unreadable")
-        elif settings and settings["email"].lower() != profile["email"].lower():
-            problem = i18n.t("mailbox.other_address")
-            connected = False
-        elif settings and not connected and not managed:
-            problem = i18n.t("mailbox.reconnect")
+        problem, connected = _mailbox_problem(profile, settings, broken, connected, managed)
         return {
             "transport": transport,
             "label": i18n.t("mailbox." + transport) if transport in NAMES else "",

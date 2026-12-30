@@ -543,39 +543,49 @@ class Handler(BaseHTTPRequestHandler):
             return self.mail(slug, operation, user)
         if self.command in ("GET", "HEAD"):
             return self.read_person(server, slug, operation)
-        if self.command == "POST" and operation == "schedule":
+        if self.command == "POST":
+            return self.write_person(server, slug, operation, user)
+        raise Unavailable.not_found()
+
+    def write_person(self, server: Server, slug: str, operation: str, user: str) -> None:
+        if operation == "schedule":
             return self.send(
                 200,
                 server.run_for(slug, lambda: schedule.save_settings(self.body(), auto_send=True)),
             )
-        if self.command == "POST" and operation == "notify":
+        if operation == "notify":
             return self.send(200, server.run_for(slug, lambda: notify.save_settings(self.body())))
-        if self.command == "POST" and operation == "language":
-            body = self.body()
-            if set(body) != {"language"}:
-                raise Unavailable.invalid()
-            return self.send(
-                200, server.run_for(slug, lambda: i18n.save_language(body.get("language")))
-            )
-        if self.command == "POST" and operation == "profile":
-            values = onboarding.check(self.body())
-            if not values["accept_policy"] and not Path(server.people[slug]["home"]).is_dir():
-                raise Unavailable("error.accept_policy", 400)
-            return self.send(
-                200,
-                server.run_for(
-                    slug, lambda: onboarding.save(values), create=values["accept_policy"]
-                ),
-            )
-        if self.command == "POST" and operation in ("refresh", "action", "command"):
-            data = self.body(COMMAND_BYTES if operation == "command" else 16384)
-            work = {
-                "refresh": model.refresh,
-                "action": lambda: model.apply(data, user),
-                "command": lambda: writes.run(data),
-            }[operation]
-            return self.send(200, server.run_for(slug, work))
+        if operation == "language":
+            return self._save_language(server, slug)
+        if operation == "profile":
+            return self._save_profile(server, slug)
+        if operation in ("refresh", "action", "command"):
+            return self._run_person_command(server, slug, operation, user)
         raise Unavailable.not_found()
+
+    def _save_language(self, server: Server, slug: str) -> None:
+        body = self.body()
+        if set(body) != {"language"}:
+            raise Unavailable.invalid()
+        self.send(200, server.run_for(slug, lambda: i18n.save_language(body.get("language"))))
+
+    def _save_profile(self, server: Server, slug: str) -> None:
+        values = onboarding.check(self.body())
+        if not values["accept_policy"] and not Path(server.people[slug]["home"]).is_dir():
+            raise Unavailable("error.accept_policy", 400)
+        self.send(
+            200,
+            server.run_for(slug, lambda: onboarding.save(values), create=values["accept_policy"]),
+        )
+
+    def _run_person_command(self, server: Server, slug: str, operation: str, user: str) -> None:
+        data = self.body(COMMAND_BYTES if operation == "command" else 16384)
+        work = {
+            "refresh": model.refresh,
+            "action": lambda: model.apply(data, user),
+            "command": lambda: writes.run(data),
+        }[operation]
+        self.send(200, server.run_for(slug, work))
 
     def read_person(self, server: Server, slug: str, operation: str) -> None:
         if not operation:
@@ -608,30 +618,37 @@ class Handler(BaseHTTPRequestHandler):
             raise Unavailable("error.admin_only", 403)
         if self.command == "POST" and demo.active():
             raise Unavailable("error.demo_admin", 400)
-        base = self.mail_base()
         if self.command in ("GET", "HEAD"):
-            if operation == "people":
-                return self.send(200, admin.people(server))
-            if operation == "oauth-client":
-                return self.send(200, admin.oauth_clients(base))
-            if operation == "settings":
-                return self.send(200, admin.settings())
-            if operation == "schedule":
-                query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(self.path).query))
-                return self.send(200, admin.person_schedule(server, query.get("slug", "")))
-        elif self.command == "POST":
-            if operation == "people":
-                return self.send(200, admin.create(server, self.body(), user))
-            if operation == "access":
-                return self.send(200, admin.update(server, self.body()))
-            if operation == "invite":
-                return self.send(200, admin.invite(server, self.body()))
-            if operation == "oauth-client":
-                return self.send(200, admin.save_oauth_client(server, self.body(), base))
-            if operation == "settings":
-                return self.send(200, admin.save_settings(server, self.body()))
-            if operation == "schedule":
-                return self.send(200, admin.save_person_schedule(server, self.body()))
+            return self._admin_read(server, operation)
+        if self.command == "POST":
+            return self._admin_write(server, operation, user)
+        raise Unavailable.not_found()
+
+    def _admin_read(self, server: Server, operation: str) -> None:
+        if operation == "people":
+            return self.send(200, admin.people(server))
+        if operation == "oauth-client":
+            return self.send(200, admin.oauth_clients(self.mail_base()))
+        if operation == "settings":
+            return self.send(200, admin.settings())
+        if operation == "schedule":
+            query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(self.path).query))
+            return self.send(200, admin.person_schedule(server, query.get("slug", "")))
+        raise Unavailable.not_found()
+
+    def _admin_write(self, server: Server, operation: str, user: str) -> None:
+        if operation == "people":
+            return self.send(200, admin.create(server, self.body(), user))
+        if operation == "access":
+            return self.send(200, admin.update(server, self.body()))
+        if operation == "invite":
+            return self.send(200, admin.invite(server, self.body()))
+        if operation == "oauth-client":
+            return self.send(200, admin.save_oauth_client(server, self.body(), self.mail_base()))
+        if operation == "settings":
+            return self.send(200, admin.save_settings(server, self.body()))
+        if operation == "schedule":
+            return self.send(200, admin.save_person_schedule(server, self.body()))
         raise Unavailable.not_found()
 
     def mail_base(self) -> str:

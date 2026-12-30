@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import urllib.error
 import urllib.parse
 import urllib.request
 from typing import Any, cast
@@ -192,36 +191,49 @@ def _post(url: str, data: bytes, headers: dict[str, str]) -> None:
         pass
 
 
+def _bearer(token: str) -> dict[str, str]:
+    return {"Authorization": "Bearer " + token} if token else {}
+
+
+def _deliver_ntfy(url: str, topic: str, token: str, title: str, message: str, level: str) -> None:
+    headers = {"Title": title, "Priority": _priority(level)[0], **_bearer(token)}
+    _post(f"{url}/{urllib.parse.quote(topic, safe='')}", message.encode(), headers)
+
+
+def _deliver_gotify(url: str, token: str, title: str, message: str, level: str) -> None:
+    payload = json.dumps(
+        {"title": title, "message": message, "priority": _priority(level)[1]}
+    ).encode()
+    query = urllib.parse.urlencode({"token": token}) if token else ""
+    address = f"{url}/message" + (f"?{query}" if query else "")
+    _post(address, payload, {"Content-Type": "application/json"})
+
+
+def _deliver_webhook(
+    target: dict[str, Any], title: str, message: str, event: str, slug: str
+) -> None:
+    token = str(target.get("token") or "")
+    payload = json.dumps(
+        {"event": event, "slug": slug, "title": title, "message": message}
+    ).encode()
+    headers = {"Content-Type": "application/json", **_bearer(token)}
+    _post(str(target.get("url") or ""), payload, headers)
+
+
 def _deliver(
     target: dict[str, Any], title: str, message: str, event: str, slug: str, level: str
 ) -> None:
     transport = str(target.get("transport") or "")
     url = str(target.get("url") or "").rstrip("/")
     token = str(target.get("token") or "")
-    ntfy_priority, gotify_priority = _priority(level)
     if transport == "ntfy":
-        topic = str(target.get("topic") or "")
-        headers = {"Title": title, "Priority": ntfy_priority}
-        if token:
-            headers["Authorization"] = "Bearer " + token
-        _post(f"{url}/{urllib.parse.quote(topic, safe='')}", message.encode(), headers)
+        _deliver_ntfy(url, str(target.get("topic") or ""), token, title, message, level)
         return
     if transport == "gotify":
-        payload = json.dumps(
-            {"title": title, "message": message, "priority": gotify_priority}
-        ).encode()
-        query = urllib.parse.urlencode({"token": token}) if token else ""
-        address = f"{url}/message" + (f"?{query}" if query else "")
-        _post(address, payload, {"Content-Type": "application/json"})
+        _deliver_gotify(url, token, title, message, level)
         return
     if transport == "webhook":
-        payload = json.dumps(
-            {"event": event, "slug": slug, "title": title, "message": message}
-        ).encode()
-        headers = {"Content-Type": "application/json"}
-        if token:
-            headers["Authorization"] = "Bearer " + token
-        _post(str(target.get("url") or ""), payload, headers)
+        _deliver_webhook(target, title, message, event, slug)
 
 
 def send(
@@ -245,7 +257,7 @@ def send(
         return
     try:
         _deliver(target, title, message, event, slug, priority)
-    except (OSError, urllib.error.URLError, ValueError, TypeError) as error:
+    except (OSError, ValueError, TypeError) as error:
         print(f"Notification failed: {type(error).__name__}", flush=True)
 
 
