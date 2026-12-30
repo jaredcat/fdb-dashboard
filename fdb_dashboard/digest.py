@@ -113,6 +113,9 @@ def match_request(state: dict[str, Any], sender: str, subject: str, body: str, q
     for ref, request in sent.items():
         if inbound.answers_letter(request, quoted):
             return ref
+    numbered = inbound.numbered(sent, sender, subject)
+    if numbered:
+        return numbered
 
     domain = addresses.plain_domain(sender)
     matches: list[str] = [

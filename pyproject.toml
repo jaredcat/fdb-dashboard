@@ -1,6 +1,6 @@
 [project]
 name = "fdb-dashboard"
-version = "1.2.1"
+version = "1.2.2"
 description = "Self-hosted web dashboard for fuck_data_brokers: deletion requests, broker replies, and opt-out tasks."
 readme = "README.md"
 license = "MIT"
@@ -37,7 +37,7 @@ classifiers = [
 # Pinned exactly: the dashboard calls upstream's internal Python modules and
 # shares state.json with scheduled runs of the same release.
 dependencies = [
-    "fuck-data-brokers==1.0.0.post202612281558",
+    "fuck-data-brokers==1.0.0.post202612291339",
     "pyjwt[crypto]>=2.15.1",
 ]
 

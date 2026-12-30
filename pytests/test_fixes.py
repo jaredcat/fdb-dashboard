@@ -252,6 +252,23 @@ class Fixes(Base):
             self.assertEqual(os.environ.get("FDB_GMAIL_CLIENT_SECRET"), "own")
         self.assertEqual(os.environ["FDB_GMAIL_CLIENT_SECRET"], "instance")
 
+    def test_match_followup_by_company_number(self) -> None:
+        with core.person():
+            state = storage.load()
+            request = state["requests"]["req-00000004"]
+            sender = "privacy@broker4.example.com"
+            request["numbers"] = [{"number": "PRV-AB12CD34", "from": sender}]
+            self.assertEqual(
+                digest.match_request(state, sender, "Request ID: PRV-AB12CD34", "", []),
+                "req-00000004",
+            )
+            self.assertEqual(
+                digest.match_request(
+                    state, "other@example.net", "Request ID: PRV-AB12CD34", "", []
+                ),
+                "",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

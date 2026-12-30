@@ -1,2 +1,0 @@
-minimumReleaseAgeExclude:
-  - eslint-config-narwhal@2.1.30
