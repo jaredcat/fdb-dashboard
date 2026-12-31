@@ -176,7 +176,10 @@
     "original_email": "Original email",
     "loading_email": "Loading email…",
     "other_links": "Other links in this email",
-    "open_gmail": "Open in Gmail ↗"
+    "open_gmail": "Open in Gmail ↗",
+    "show_plain": "Show plain text",
+    "show_formatted": "Show formatted",
+    "quoted_text": "Quoted text"
   },
   "status": {
     "done": "Deleted",

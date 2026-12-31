@@ -29,6 +29,7 @@ import { Outbox } from "./outbox";
 import { NotifySettings } from "./notify";
 import { ScheduleSettings } from "./schedule";
 import { ProfileForm, ProfileNotice } from "./settings";
+import { EmailContent } from "./email";
 import { CopyButton, External, keyed, LinkedText, safe } from "./shared";
 import { ThemeToggle } from "./theme-toggle";
 import { CommandDialog, requestCommands, Tools, type Command } from "./tools";
@@ -413,52 +414,6 @@ function Login({ done }: Readonly<{ done: () => Promise<void> }>) {
       </form>
       <LegalLinks />
     </main>
-  );
-}
-
-function EmailContent({
-  email,
-}: Readonly<{ email: { data?: Email; error?: string } }>) {
-  if (email.error)
-    return (
-      <p className="error" role="alert">
-        {email.error}
-      </p>
-    );
-  if (!email.data) return <p role="status">{t("board.loading_email")}</p>;
-  return (
-    <>
-      <dl className="email-details">
-        {email.data.details.map(([label, value]) => (
-          <div key={label}>
-            <dt>{label}</dt>
-            <dd>{value}</dd>
-          </div>
-        ))}
-      </dl>
-      <div className="email-body">
-        <LinkedText text={email.data.email_text} />
-      </div>
-      {email.data.extra_links.length > 0 && (
-        <>
-          <h3>{t("board.other_links")}</h3>
-          <ul className="extra-links">
-            {email.data.extra_links.map((url) => (
-              <li key={url}>
-                <External href={url}>{url}</External>
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-      {email.data.gmail_link && (
-        <p>
-          <External href={email.data.gmail_link}>
-            {t("board.open_gmail")}
-          </External>
-        </p>
-      )}
-    </>
   );
 }
 

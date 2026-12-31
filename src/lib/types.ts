@@ -150,11 +150,24 @@ export interface BrokerList {
   platforms: Platform[];
   self_service: { name: string; guidance: string; link: string }[];
 }
+export type EmailNode =
+  | string
+  | {
+      tag: string;
+      children?: EmailNode[];
+      href?: string;
+      host?: string;
+      span?: number;
+    };
 export interface Email {
   title: string;
   details: [string, string][];
+  date?: string;
+  sent_at?: number;
   email_text: string;
+  email_body?: EmailNode[];
   extra_links: string[];
+  body_extra_links?: string[];
   gmail_link: string;
 }
 export type Tab =

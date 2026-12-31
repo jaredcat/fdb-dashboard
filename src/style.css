@@ -795,6 +795,95 @@ dialog::backdrop {
   border-top: 1px solid var(--border);
   padding-top: 16px;
 }
+.email-rich {
+  white-space: normal;
+  line-height: 1.55;
+}
+.email-rich :is(p, ul, ol, pre, blockquote, .email-table, details) {
+  margin: 0 0 12px;
+}
+.email-rich :is(div, li, td, th, blockquote) > :last-child,
+.email-rich > :last-child {
+  margin-bottom: 0;
+}
+.email-rich h4 {
+  font-size: 16px;
+  line-height: 1.35;
+  font-weight: 650;
+  margin: 18px 0 8px;
+}
+.email-rich h4:first-child {
+  margin-top: 0;
+}
+.email-rich :is(ul, ol) {
+  padding-inline-start: 22px;
+}
+.email-rich li + li,
+.email-rich li > :is(ul, ol) {
+  margin-top: 4px;
+}
+.email-rich li > p {
+  margin-bottom: 6px;
+}
+.email-rich blockquote {
+  padding-inline-start: 14px;
+  border-inline-start: 2px solid var(--border-strong);
+  color: var(--muted);
+}
+.email-folded > blockquote {
+  margin-top: 10px;
+}
+.email-rich hr {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 16px 0;
+}
+.email-rich pre {
+  max-height: 320px;
+  overflow-y: auto;
+  background: var(--surface-2);
+}
+.email-rich code {
+  font-size: 13.5px;
+  background: var(--soft);
+  padding: 1px 4px;
+  border-radius: 4px;
+}
+.email-table {
+  overflow-x: auto;
+}
+.email-table table {
+  border-collapse: collapse;
+  font-size: 13.5px;
+  overflow-wrap: break-word;
+}
+.email-table :is(td, th) {
+  border: 1px solid var(--border);
+  padding: 5px 9px;
+  text-align: start;
+  vertical-align: top;
+}
+.email-table th {
+  background: var(--surface-2);
+  font-weight: 600;
+}
+.email-host {
+  color: var(--muted);
+  font-size: 13px;
+}
+.email-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin-top: 20px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  font-size: 14px;
+}
+.email-foot button {
+  margin-inline-start: auto;
+}
 .extra-links {
   overflow-wrap: anywhere;
   padding-left: 20px;

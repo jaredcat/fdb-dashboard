@@ -15,7 +15,14 @@ keywords = [
     "dashboard",
     "self-hosted",
     "ccpa",
+    "drop",
+    "privacy.ca.gov",
+    "california effect",
     "gdpr",
+    "brussels effect",
+    "fuck_data_brokers",
+    "fuck-data-brokers",
+    "f-ck_data_brokers"
 ]
 classifiers = [
     "Development Status :: 5 - Production/Stable",

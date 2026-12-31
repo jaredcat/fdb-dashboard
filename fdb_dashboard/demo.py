@@ -8,7 +8,7 @@ from typing import Any
 
 from fuck_data_brokers import storage
 
-from . import core, i18n
+from . import core, i18n, mailbody
 
 REGISTRY, REPORT = "Demo registry", "Demo report"
 PRIVACY = "/privacy"
@@ -34,23 +34,46 @@ TEXTS = {
     "suppressed": "Your profile has been removed from our search results.",
 }
 
+HTML = {
+    "use_form": """
+<table role="presentation"><tr><td>
+<h2>Bluebird Directory</h2>
+<p>Thank you for contacting us. Please submit your request using our online form:</p>
+<p><a href="https://broker2.example.com/privacy">Open the privacy request form</a></p>
+<p>The form asks you to:</p>
+<ol><li>Choose <b>Delete my information</b>.</li><li>Confirm your email address.</li></ol>
+<p>Regards,<br>Bluebird Directory Support</p>
+<hr>
+<p><a href="https://broker2.example.com/privacy-policy">Privacy Policy</a> |
+<a href="https://broker2.example.com/help">Help</a></p>
+</td></tr></table>
+<blockquote>On Monday, you wrote:<br>Please delete the personal information you hold about me.</blockquote>
+""",
+}
+
 
 def active() -> bool:
     return os.environ.get("FDB_DASHBOARD_DEMO") == "1"
 
 
 def email_view(profile: dict[str, Any], item: dict[str, Any]) -> dict[str, Any]:
+    kind = item.get("kind", "")
+    text = TEXTS.get(kind, "Thank you. We received your message and are reviewing it.")
+    body = mailbody.build("" if kind in HTML else text, HTML.get(kind, ""))
     return {
         "view": True,
         "title": item.get("subject", ""),
         "details": [
             [i18n.t("action.from"), item.get("sender", "")],
             [i18n.t("action.to"), profile["email"]],
+            [i18n.t("action.date"), _day(item.get("time", 0))],
         ],
-        "email_text": TEXTS.get(
-            item.get("kind", ""), "Thank you. We received your message and are reviewing it."
-        ),
-        "extra_links": [],
+        "date": _day(item.get("time", 0)),
+        "sent_at": item.get("time", 0),
+        "email_text": body.text,
+        "email_body": body.blocks,
+        "extra_links": body.text_links,
+        "body_extra_links": body.body_links,
         "gmail_link": "",
     }
 

@@ -3,17 +3,16 @@
 import base64
 import email
 import email.policy
+import email.utils
 import hashlib
 import json
-import re
 import urllib.parse
 from email.message import EmailMessage, Message
-from html.parser import HTMLParser
 from typing import Any, cast
 
 from fuck_data_brokers import clock, records, regions, storage, tracker
 
-from . import core, i18n
+from . import core, i18n, mailbody
 from .core import Unavailable
 
 
@@ -30,56 +29,6 @@ def fingerprint(request: dict[str, Any] | None) -> str:
         [line for line in request.get("log", []) if "form submitted" in line.lower()],
     ]
     return hashlib.sha256(json.dumps(value).encode()).hexdigest()[:20]
-
-
-class MailHTML(HTMLParser):
-    """Convert an email's HTML to text while preserving its links."""
-
-    def __init__(self) -> None:
-        super().__init__(convert_charrefs=True)
-        self.parts: list[str] = []
-        self.hidden = 0
-        self.anchors: list[tuple[str, int]] = []
-        self.links: list[str] = []
-
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag in ("script", "style", "head", "title"):
-            self.hidden += 1
-        if tag == "body":
-            self.hidden = 0
-        if self.hidden:
-            return
-        if tag in ("br", "p", "div", "tr", "li", "h1", "h2", "h3", "h4", "blockquote"):
-            self.parts.append("\n")
-        if tag == "a":
-            href = (dict(attrs).get("href") or "").strip()
-            try:
-                parsed = urllib.parse.urlsplit(href)
-                if parsed.scheme not in ("http", "https") or not parsed.netloc:
-                    href = ""
-            except ValueError:
-                href = ""
-            self.anchors.append((href, len(self.parts)))
-            if href and href not in self.links:
-                self.links.append(href)
-
-    def handle_endtag(self, tag: str) -> None:
-        if tag in ("script", "style", "head", "title"):
-            self.hidden = max(0, self.hidden - 1)
-            return
-        if self.hidden:
-            return
-        if tag == "a" and self.anchors:
-            href, start = self.anchors.pop()
-            label = "".join(self.parts[start:]).strip()
-            if href and href != label:
-                self.parts.append(f" ({href})" if label else href)
-        if tag in ("p", "div", "tr", "li", "h1", "h2", "h3", "h4", "blockquote"):
-            self.parts.append("\n")
-
-    def handle_data(self, data: str) -> None:
-        if not self.hidden:
-            self.parts.append(data)
 
 
 def part_text(part: Message | None) -> str:
@@ -178,27 +127,31 @@ def _load_email(profile: dict[str, Any], item: dict[str, Any]) -> tuple[EmailMes
     return message, on_gmail
 
 
-def _email_content(message: EmailMessage, on_gmail: bool) -> tuple[str, list[str]]:
-    """The readable body and the links it does not already show."""
+def _email_content(message: EmailMessage, on_gmail: bool) -> dict[str, Any]:
+    """The body as text and as formatted blocks, with the links each leaves out."""
     plain = part_text(message.get_body(("plain",)))
     html_content = part_text(message.get_body(("html",)))
-    parser = MailHTML()
-    if html_content:
-        parser.feed(html_content)
-        parser.close()
-    text = plain if plain.strip() else "".join(parser.parts)
-    text = text.replace("\r\n", "\n").replace("\r", "\n")
-    text = re.sub(r"\n[ \t\u00a0]*\n(?:[ \t\u00a0]*\n)+", "\n\n", text).strip()
-    limit = 100_000
-    if len(text) > limit:
-        text = (
-            text[:limit]
-            + "\n\n[This email was shortened. Open it in "
-            + ("Gmail" if on_gmail else "your mailbox")
-            + " to read the rest.]"
-        )
-    extra_links = [url for url in parser.links if url not in text][:50]
-    return text, extra_links
+    body = mailbody.build(plain, html_content)
+    text = body.text
+    if body.shortened:
+        note = i18n.t("action.shortened_gmail" if on_gmail else "action.shortened_mailbox")
+        text = f"{text}\n\n{note}"
+        body.blocks.append({"tag": "p", "children": [note]})
+    return {
+        "email_text": text or i18n.t("action.no_text"),
+        "email_body": body.blocks,
+        "extra_links": body.text_links,
+        "body_extra_links": body.body_links,
+    }
+
+
+def _sent_at(message: EmailMessage) -> float:
+    """When the email says it was sent, or 0 if its Date header is unreadable."""
+    try:
+        sent = email.utils.parsedate_to_datetime(str(message["Date"]))
+        return sent.timestamp() if sent.tzinfo else 0
+    except (TypeError, ValueError, OverflowError):
+        return 0
 
 
 def view_email(payload: dict[str, Any]) -> dict[str, Any]:
@@ -217,7 +170,7 @@ def view_email(payload: dict[str, Any]) -> dict[str, Any]:
             return demo.email_view(profile, item)
 
         message, on_gmail = _load_email(profile, item)
-        text, extra_links = _email_content(message, on_gmail)
+        content = _email_content(message, on_gmail)
         attachments = [
             digest.clean(part.get_filename())
             for part in message.iter_attachments()
@@ -227,8 +180,9 @@ def view_email(payload: dict[str, Any]) -> dict[str, Any]:
             [i18n.t("action.from"), digest.clean(message["From"] or item.get("sender"))],
             [i18n.t("action.to"), profile["email"]],
         ]
-        if message["Date"]:
-            details.append([i18n.t("action.date"), digest.clean(message["Date"])])
+        date = digest.clean(message["Date"]) if message["Date"] else ""
+        if date:
+            details.append([i18n.t("action.date"), date])
         if attachments:
             details.append([i18n.t("action.attachments"), ", ".join(attachments)])
         return {
@@ -237,8 +191,9 @@ def view_email(payload: dict[str, Any]) -> dict[str, Any]:
                 message["Subject"] or item.get("subject") or i18n.t("action.no_subject")
             ),
             "details": details,
-            "email_text": text or i18n.t("action.no_text"),
-            "extra_links": extra_links,
+            "date": date,
+            "sent_at": _sent_at(message),
+            **content,
             "gmail_link": digest.mail_link(profile, item.get("message_id"), item.get("subject", ""))
             if on_gmail
             else "",
