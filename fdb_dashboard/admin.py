@@ -26,6 +26,11 @@ INVITE_SECONDS = 7 * 86400
 USERNAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@+-]{0,63}")
 GMAIL_ID = re.compile(r"[A-Za-z0-9._-]+\.apps\.googleusercontent\.com")
 GRAPH_ID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+EMAIL = re.compile(r"[^@\s<>,;:?&/\"%]+@[^@\s<>,;:?&/\"%'.]+(?:\.[^@\s<>,;:?&/\"%'.]+)+")
+CONTACT = {
+    "operator_name": "FDB_DASHBOARD_OPERATOR_NAME",
+    "contact_email": "FDB_DASHBOARD_CONTACT_EMAIL",
+}
 VARIABLES = {"gmail": "FDB_GMAIL_CLIENT_ID", "graph": "FDB_GRAPH_CLIENT_ID"}
 USED = "admin.invite_used"
 MISSING_PERSON = "admin.missing_person"
@@ -168,7 +173,7 @@ def create(server: "Server", body: dict[str, Any], user: str) -> dict[str, Any]:
             "admin.slug",
             400,
         )
-    if slug in config.RESERVED | config.PAGES:
+    if slug in config.RESERVED | config.PAGES | set(config.LEGAL):
         raise Unavailable("admin.reserved", 400)
     if server.auth.mode == "password":
         if groups or not set(users) <= {user}:
@@ -361,6 +366,7 @@ def settings() -> dict[str, Any]:
     private_managed = _flag("FDB_DASHBOARD_ALLOW_PRIVATE_MAIL")
     return {
         "url": _shown("FDB_DASHBOARD_URL", "url"),
+        **{key: _shown(env_name, key) for key, env_name in CONTACT.items()},
         "refresh_seconds": {
             "value": config.refresh_seconds(),
             "managed": refresh_managed,
@@ -444,6 +450,19 @@ def _apply_setting(
     stored[key] = value
 
 
+def _contact_fields(body: dict[str, Any]) -> dict[str, tuple[str, Any]]:
+    """The optional public contact details. One left out keeps its saved value."""
+    found: dict[str, tuple[str, Any]] = {}
+    for key, env_name in CONTACT.items():
+        if key not in body:
+            continue
+        value = _text(body, key)
+        if key == "contact_email" and value and not _flag(env_name) and not EMAIL.fullmatch(value):
+            raise Unavailable("admin.contact_email", 400)
+        found[key] = (env_name, value)
+    return found
+
+
 def save_settings(server: "Server", body: dict[str, Any]) -> dict[str, Any]:
     _only(
         body,
@@ -455,6 +474,7 @@ def save_settings(server: "Server", body: dict[str, Any]) -> dict[str, Any]:
         "notify_topic",
         "notify_token",
         "notify_events",
+        *CONTACT,
     )
     url = _url(_text(body, "url", 300), local_http=True)
     transport, notify_url, topic, token, events = _notify_fields(body)
@@ -472,6 +492,7 @@ def save_settings(server: "Server", body: dict[str, Any]) -> dict[str, Any]:
         "notify_url": ("NOTIFY_URL", notify_url),
         "notify_topic": ("NOTIFY_TOPIC", topic),
         "notify_token": ("NOTIFY_TOKEN", token),
+        **_contact_fields(body),
     }
     with _changing(server):
         instance = config.read(config.INSTANCE)

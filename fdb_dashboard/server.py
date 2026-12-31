@@ -460,6 +460,8 @@ class Handler(BaseHTTPRequestHandler):
         # The web app asks this before sign-in, to learn which sign-in to show.
         if reading and path == "/api/session":
             return self.session(server, user, groups)
+        if reading and path == "/api/legal":
+            return self.send(200, config.legal(server.people))
         if not user:
             raise Unavailable("error.sign_in", 401)
         return self.signed_in(server, path, user, groups)

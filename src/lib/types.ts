@@ -12,6 +12,11 @@ export interface Session {
   demo: boolean;
   versions: { dashboard: string; fdb: string } | null;
 }
+export interface LegalInfo {
+  operator_name: string;
+  contact_email: string;
+  taken: string[];
+}
 export interface Message {
   key: string;
   ref: string;
@@ -251,6 +256,8 @@ export interface ManagedValue<T> {
 }
 export interface InstanceSettings {
   url: ManagedValue<string>;
+  operator_name: ManagedValue<string>;
+  contact_email: ManagedValue<string>;
   refresh_seconds: ManagedValue<number>;
   allow_private_mail: ManagedValue<boolean>;
   notify_transport: ManagedValue<string>;

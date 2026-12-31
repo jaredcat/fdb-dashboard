@@ -3,10 +3,73 @@ import React, { useEffect, useState } from "react";
 
 import { api, ApiError } from "../lib/api";
 import { t, useLocale } from "../lib/i18n";
+import { useLegal } from "../lib/legal";
 import { mailResultText } from "../lib/search";
 import type { MailProvider, MailStatus, SmtpSettings } from "../lib/types";
+import { LegalLink, WithLink } from "./legal";
 import { Modal } from "./modal";
 import { safe } from "./shared";
+
+const consent = [
+  "mailbox.gmail_consent_read",
+  "mailbox.gmail_consent_store",
+  "mailbox.gmail_consent_send",
+  "mailbox.gmail_consent_share",
+];
+
+function GmailConsent({
+  email,
+  busy,
+  close,
+  accept,
+}: Readonly<{
+  email: string;
+  busy: boolean;
+  close: () => void;
+  accept: () => void;
+}>) {
+  const legal = useLegal();
+  return (
+    <Modal
+      title={t("mailbox.gmail_consent_title")}
+      close={() => {
+        if (!busy) close();
+      }}
+    >
+      <p>{t("mailbox.gmail_consent_intro", { email })}</p>
+      <ul className="consent">
+        {consent.map((key) => (
+          <li key={key}>{t(key)}</li>
+        ))}
+      </ul>
+      <p>{t("mailbox.gmail_consent_stop")}</p>
+      {!legal?.taken.includes("privacy") && (
+        <p>
+          <WithLink text={t("mailbox.gmail_consent_more")}>
+            <LegalLink
+              page="privacy"
+              newTab
+              label={t("legal.privacy_inline")}
+            />
+          </WithLink>
+        </p>
+      )}
+      <div className="buttons dialog-actions">
+        <button type="button" disabled={busy} onClick={close}>
+          {t("app.cancel")}
+        </button>
+        <button
+          type="button"
+          className="primary"
+          disabled={busy}
+          onClick={accept}
+        >
+          {t(busy ? "app.working" : "mailbox.gmail_consent_continue")}
+        </button>
+      </div>
+    </Modal>
+  );
+}
 
 function providerName(provider: MailProvider) {
   return t(`mailbox.${provider}`);
@@ -182,6 +245,7 @@ export function MailboxSettings({
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [isConfirming, setConfirming] = useState(false);
+  const [isConsenting, setConsenting] = useState(false);
   const active = useLocale();
 
   useEffect(() => {
@@ -229,13 +293,17 @@ export function MailboxSettings({
 
   function connect(provider: MailProvider) {
     void run(async () => {
-      const { url } = await api<{ url: string }>(base + "/mail/oauth/start", {
-        provider,
-      });
-      const target = safe(url);
-      if (!target.startsWith("https:"))
-        throw new Error(t("mailbox.invalid_signin"));
-      globalThis.location.assign(target);
+      try {
+        const { url } = await api<{ url: string }>(base + "/mail/oauth/start", {
+          provider,
+        });
+        const target = safe(url);
+        if (!target.startsWith("https:"))
+          throw new Error(t("mailbox.invalid_signin"));
+        globalThis.location.assign(target);
+      } finally {
+        setConsenting(false);
+      }
     });
   }
 
@@ -313,7 +381,8 @@ export function MailboxSettings({
               className={status.connected ? "" : "primary"}
               disabled={busy}
               onClick={() => {
-                connect(provider);
+                if (provider === "gmail") setConsenting(true);
+                else connect(provider);
               }}
             >
               {t(
@@ -367,6 +436,19 @@ export function MailboxSettings({
         <p className="error mailbox-error" role="alert">
           {error}
         </p>
+      )}
+
+      {isConsenting && (
+        <GmailConsent
+          email={status.email}
+          busy={busy}
+          close={() => {
+            setConsenting(false);
+          }}
+          accept={() => {
+            connect("gmail");
+          }}
+        />
       )}
 
       {isConfirming && (

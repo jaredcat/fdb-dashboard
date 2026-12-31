@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 KEY = re.compile(r"""(?:i18n\.)?\bt\(\s*["']([a-z][a-z0-9_.]+)["']""")
 UNAVAILABLE = re.compile(r"""Unavailable\(\s*["']([a-z][a-z0-9_.]+)["']""")
 MAPPED = re.compile(
-    r"""["']((?:admin|action|app|auth|board|brokers|copy|dialog|digest|error|form|history|instance|language|mailbox|month|nav|notify|outbox|place|profile|reply|result|schedule|status|theme|tools|weekday|wizard)\.[a-z][a-z0-9_.]*)["']"""
+    r"""["']((?:admin|action|app|auth|board|brokers|copy|dialog|digest|error|form|history|instance|language|legal|mailbox|month|nav|notify|outbox|place|profile|reply|result|schedule|status|theme|tools|weekday|wizard)\.[a-z][a-z0-9_.]*)["']"""
 )
 
 

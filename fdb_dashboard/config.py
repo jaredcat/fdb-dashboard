@@ -12,6 +12,8 @@ from fuck_data_brokers import storage
 RESERVED = {"api", "assets", "login", "logout", "health", "actions", "favicon.ico", "internal"}
 # Pages of the web app that exist only with a config directory, plus the demo Admin page.
 PAGES = {"admin", "invite"}
+# Public pages. New people cannot take these; one who already has keeps their address.
+LEGAL = ("privacy", "terms")
 SLUG = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 PEOPLE, USERS, INVITES, INSTANCE = "people.json", "users.json", "invites.json", "instance.json"
 
@@ -208,6 +210,23 @@ def setting(env_name: str, key: str, default: str = "") -> str:
 
 def public_url() -> str:
     return setting("FDB_DASHBOARD_URL", "url").rstrip("/")
+
+
+def operator_name() -> str:
+    return setting("FDB_DASHBOARD_OPERATOR_NAME", "operator_name")
+
+
+def contact_email() -> str:
+    return setting("FDB_DASHBOARD_CONTACT_EMAIL", "contact_email")
+
+
+def legal(people: dict[str, Any]) -> dict[str, Any]:
+    """What the public privacy and terms pages say about whoever runs this instance."""
+    return {
+        "operator_name": operator_name(),
+        "contact_email": contact_email(),
+        "taken": [page for page in LEGAL if page in people],
+    }
 
 
 def notify_transport() -> str:

@@ -22,6 +22,7 @@ import { Brokers } from "./brokers";
 import { CheckFormButton, FormHelp } from "./form-help";
 import { Bootstrap } from "./join";
 import { LanguageSelect } from "./language-select";
+import { LegalLinks } from "./legal";
 import { MailboxSettings, MailResultNotice } from "./mailbox";
 import { Modal } from "./modal";
 import { Outbox } from "./outbox";
@@ -241,6 +242,7 @@ export function App({
       {session.versions && (
         <footer className="footer">
           <div className="footer-inner">
+            <LegalLinks />
             <span>
               <External href="https://github.com/jaredcat/fdb-dashboard">
                 fdb-dashboard
@@ -293,15 +295,17 @@ function SignIn({
 }: Readonly<{ session: Session; done: () => Promise<void> }>) {
   if (session.mode === "proxy")
     return (
-      <main className="center">
+      <main className="center with-links">
         <div className="corner">
           <LanguageSelect />
           <ThemeToggle />
         </div>
-        <div className="panel">
+        <div className="panel login">
           <h1>{t("auth.required")}</h1>
+          <p className="muted">{t("auth.intro")}</p>
           <p>{t("auth.proxy")}</p>
         </div>
+        <LegalLinks />
       </main>
     );
   if (session.mode === "oidc")
@@ -318,7 +322,7 @@ function ProviderLogin({ name }: Readonly<{ name: string }>) {
   }).toString();
   const next = globalThis.location.pathname + (kept ? `?${kept}` : "");
   return (
-    <main className="center">
+    <main className="center with-links">
       <div className="corner">
         <LanguageSelect />
         <ThemeToggle />
@@ -338,6 +342,7 @@ function ProviderLogin({ name }: Readonly<{ name: string }>) {
           {t("auth.with_provider", { name })}
         </a>
       </div>
+      <LegalLinks />
     </main>
   );
 }
@@ -361,7 +366,7 @@ function Login({ done }: Readonly<{ done: () => Promise<void> }>) {
     }
   }
   return (
-    <main className="center">
+    <main className="center with-links">
       <div className="corner">
         <LanguageSelect />
         <ThemeToggle />
@@ -406,6 +411,7 @@ function Login({ done }: Readonly<{ done: () => Promise<void> }>) {
           {t(busy ? "auth.signing_in" : "auth.sign_in")}
         </button>
       </form>
+      <LegalLinks />
     </main>
   );
 }

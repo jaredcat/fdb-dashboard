@@ -1332,3 +1332,63 @@ dialog fieldset {
     justify-content: center;
   }
 }
+.legal {
+  max-width: 760px;
+}
+.legal-body {
+  margin-top: 20px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.legal-body h2 {
+  margin: 28px 0 8px;
+}
+.legal-body ul {
+  margin: 0 0 14px;
+  padding-left: 22px;
+}
+.legal-body li + li,
+.consent li + li {
+  margin-top: 8px;
+}
+.legal-body > section:last-child > :last-child {
+  margin-bottom: 0;
+}
+.legal-links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px 18px;
+  font-size: 13px;
+}
+.legal-links a {
+  color: var(--muted);
+  font-weight: 600;
+  text-decoration: none;
+}
+.legal-links a:hover {
+  color: var(--text);
+  text-decoration: underline;
+}
+.footer .legal-links {
+  justify-content: flex-start;
+  gap: 4px 14px;
+  margin-right: auto;
+  font-size: inherit;
+}
+.footer .legal-links a {
+  color: var(--accent);
+}
+.center.with-links {
+  align-content: center;
+  gap: 18px;
+}
+.consent {
+  margin: 0 0 14px;
+  padding-left: 22px;
+}
+@media (max-width: 640px) {
+  .legal-body {
+    padding: 20px 18px;
+  }
+}

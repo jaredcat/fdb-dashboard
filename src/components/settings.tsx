@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 
 import { api, ApiError } from "../lib/api";
 import { t, useLocale } from "../lib/i18n";
+import { upstreamPolicy } from "../lib/legal";
 import type {
   Place,
   Profile,
@@ -9,9 +10,6 @@ import type {
   ProfileSettings,
 } from "../lib/types";
 import { External, LinkedText } from "./shared";
-
-const policy =
-  "https://github.com/gary23w/f-ck_data_brokers/blob/main/policy.md";
 
 function groups(places: Place[]) {
   const found = new Map<string, Place[]>();
@@ -284,7 +282,9 @@ export function ProfileForm({
             <strong>{t("profile.accept")}</strong>
             <span className="muted">
               {t("profile.accept_help")}{" "}
-              <External href={policy}>{t("profile.read_policy")}</External>
+              <External href={upstreamPolicy}>
+                {t("profile.read_policy")}
+              </External>
             </span>
           </label>
         )}

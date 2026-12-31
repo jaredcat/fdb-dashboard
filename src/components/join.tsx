@@ -5,6 +5,7 @@ import { api } from "../lib/api";
 import { t } from "../lib/i18n";
 import type { Person } from "../lib/types";
 import { LanguageSelect } from "./language-select";
+import { LegalLinks } from "./legal";
 import { ThemeToggle } from "./theme-toggle";
 
 function AccountForm({
@@ -129,14 +130,18 @@ function AccountForm({
   );
 }
 
-function Page({ children }: Readonly<{ children: React.ReactNode }>) {
+function Page({
+  children,
+  newTab = false,
+}: Readonly<{ children: React.ReactNode; newTab?: boolean }>) {
   return (
-    <main className="center">
+    <main className="center with-links">
       <div className="corner">
         <LanguageSelect />
         <ThemeToggle />
       </div>
       {children}
+      <LegalLinks newTab={newTab} />
     </main>
   );
 }
@@ -198,7 +203,7 @@ export function Invite({ token }: Readonly<{ token: string }>) {
       </Page>
     );
   return (
-    <Page>
+    <Page newTab>
       <AccountForm
         title={t("auth.welcome", { name: person.name })}
         intro={t("auth.invite_intro")}

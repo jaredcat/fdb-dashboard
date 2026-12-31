@@ -20,6 +20,21 @@ function destination(transport: string) {
   };
 }
 
+const contact = [
+  [
+    "operator_name",
+    "text",
+    "instance.operator_name",
+    "instance.operator_name_help",
+  ],
+  [
+    "contact_email",
+    "email",
+    "instance.contact_email",
+    "instance.contact_email_help",
+  ],
+] as const;
+
 const alerts: [keyof InstanceSettings["notify_events"], string, string][] = [
   ["loop_failed", "instance.loop_title", "instance.loop_help"],
   ["startup_error", "instance.startup_title", "instance.startup_help"],
@@ -33,6 +48,10 @@ export function InstanceForm({
   save: (body: object) => Promise<void>;
 }>) {
   const [url, setUrl] = useState(settings.url.value);
+  const [operator, setOperator] = useState({
+    operator_name: settings.operator_name.value,
+    contact_email: settings.contact_email.value,
+  });
   const [refresh, setRefresh] = useState(
     String(settings.refresh_seconds.value),
   );
@@ -54,6 +73,8 @@ export function InstanceForm({
     try {
       await save({
         url: url.trim(),
+        operator_name: operator.operator_name.trim(),
+        contact_email: operator.contact_email.trim(),
         refresh_seconds: Number(refresh),
         allow_private_mail: privateMail,
         notify_transport: transport,
@@ -104,6 +125,27 @@ export function InstanceForm({
               )}
             </small>
           </label>
+          {contact.map(([key, type, label, help]) => (
+            <label className="field" key={key}>
+              <span>
+                {t(label)} <span className="muted">{t("admin.optional")}</span>
+              </span>
+              <input
+                type={settings[key].managed ? "text" : type}
+                name={`instance-${key}`}
+                autoComplete="off"
+                maxLength={settings[key].managed ? undefined : 200}
+                value={operator[key]}
+                disabled={settings[key].managed}
+                onChange={(event) => {
+                  setOperator({ ...operator, [key]: event.target.value });
+                }}
+              />
+              <small className="muted">
+                {t(settings[key].managed ? "instance.managed" : help)}
+              </small>
+            </label>
+          ))}
           <label className="field">
             <span>{t("instance.refresh")}</span>
             <input

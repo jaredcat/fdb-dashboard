@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 
 import { api, ApiError } from "../lib/api";
 import { formatDay, t, useLocale } from "../lib/i18n";
+import { forgetLegal, legalPaths, offeredPages, useLegal } from "../lib/legal";
 import type {
   AdminPeople,
   AdminPerson,
@@ -321,7 +322,37 @@ function EditAccess({
   );
 }
 
-function GoogleSteps() {
+const pageLabels = { privacy: "admin.privacy_url", terms: "admin.terms_url" };
+
+function BrandingStep({
+  base,
+  hasContact,
+}: Readonly<{ base: string; hasContact: boolean }>) {
+  const pages = offeredPages(useLegal());
+  const addresses = [
+    ["admin.homepage_url", base + "/"],
+    ...pages.map((page) => [pageLabels[page], base + legalPaths[page]]),
+  ];
+  return (
+    <li>
+      {t("admin.google_branding")}
+      {!hasContact && " " + t("admin.google_branding_contact")}
+      {base &&
+        addresses.map(([label, address]) => (
+          <div className="copy-line" key={label}>
+            <span className="muted">{t(label)}</span>
+            <code>{address}</code>
+            <CopyButton text={address} label={t("admin.copy")} />
+          </div>
+        ))}
+    </li>
+  );
+}
+
+function GoogleSteps({
+  base,
+  hasContact,
+}: Readonly<{ base: string; hasContact: boolean }>) {
   return (
     <ol className="instructions">
       <li>
@@ -336,6 +367,7 @@ function GoogleSteps() {
         {t("admin.google_2_and")} <code>gmail.readonly</code>{" "}
         {t("admin.google_2_end")}
       </li>
+      <BrandingStep base={base} hasContact={hasContact} />
       <li>{t("admin.google_3")}</li>
       <li>{t("admin.google_4")}</li>
       <li>{t("admin.google_5")}</li>
@@ -367,10 +399,14 @@ function MicrosoftSteps() {
 function ClientForm({
   provider,
   client,
+  base,
+  hasContact,
   save,
 }: Readonly<{
   provider: MailProvider;
   client: MailClient;
+  base: string;
+  hasContact: boolean;
   save: (body: object) => Promise<void>;
 }>) {
   const isGmail = provider === "gmail";
@@ -428,7 +464,11 @@ function ClientForm({
         <>
           <details className="prepared" open={!isSaved}>
             <summary>{t("admin.how_client")}</summary>
-            {isGmail ? <GoogleSteps /> : <MicrosoftSteps />}
+            {isGmail ? (
+              <GoogleSteps base={base} hasContact={hasContact} />
+            ) : (
+              <MicrosoftSteps />
+            )}
           </details>
           <form
             onSubmit={(event) => {
@@ -778,6 +818,9 @@ export function Admin({
             setSettings(
               await api<InstanceSettings>("/api/admin/settings", body),
             );
+            forgetLegal();
+            // The addresses shown for mailbox sign-in follow the public one.
+            setClients(await api<MailClients>("/api/admin/oauth-client"));
           }}
         />
       )}
@@ -787,6 +830,8 @@ export function Admin({
             key={`${provider}:${clients[provider].client_id}`}
             provider={provider}
             client={clients[provider]}
+            base={clients.base}
+            hasContact={!!settings?.contact_email.value}
             save={async (body) => {
               setClients(
                 await api<MailClients>("/api/admin/oauth-client", body),
