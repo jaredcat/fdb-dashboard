@@ -253,6 +253,8 @@ def forms(state: State, limit: int, match: str, keys: set[str] | None = None) ->
                 )
             ],
         )
+    if not state["brokers"]:
+        roster.load_brokers(state)
     made = (
         tracker.prepare_forms(state, limit, match)
         if keys is None

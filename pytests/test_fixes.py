@@ -1,5 +1,6 @@
 """Checks of reply teaching, complaint text, sending and mailbox access."""
 
+import email.utils
 import json
 import os
 import time
@@ -8,7 +9,18 @@ from email.message import EmailMessage
 from typing import Any, Self
 from unittest import mock
 
-from fuck_data_brokers import inbound, laws, mailsettings, replies, roster, storage, tracker
+from fuck_data_brokers import (
+    clock,
+    errors,
+    inbound,
+    laws,
+    mailsettings,
+    records,
+    replies,
+    roster,
+    storage,
+    tracker,
+)
 from test_dashboard import Base
 
 from fdb_dashboard import actions, core, digest, mailbox, model, writes
@@ -268,6 +280,77 @@ class Fixes(Base):
                 ),
                 "",
             )
+
+    def test_unsendable_password_stays_private(self) -> None:
+        self.smtp()
+        os.environ["FDB_SMTP_PASS"] = "pässword"  # noqa: S105 - test value
+        with (
+            core.person(),
+            mock.patch.object(inbound, "reach") as reach,
+            mock.patch("smtplib.SMTP") as smtp,
+        ):
+            box = digest.connect(storage.load()["profile"])
+            with self.assertRaises(errors.Oops) as reading:
+                list(box.messages(0))
+            with self.assertRaises(errors.Oops) as sending:
+                box.send(EmailMessage())
+        reach.assert_not_called()
+        smtp.assert_not_called()
+        for caught in (reading, sending):
+            self.assertIn("cannot sign in with", str(caught.exception))
+            self.assertNotIn("codec", str(caught.exception))
+
+    def test_ignored_repeat_adds_no_task(self) -> None:
+        ref, sender = "req-00000004", "privacy@broker4.example.com"
+        subject, words = f"Re: {ref}", "Please use our online form."
+        now = clock.now()
+        with core.person():
+            state = storage.load()
+            state["brokers"]["demo-4"].update(website="", rights_url="")
+            request = state["requests"][ref]
+            data: dict[str, Any] = {}
+
+            def deliver(name: str, when: int, body: str = words, auto: bool = False) -> str:
+                message = EmailMessage()
+                message["Received"] = "by mail.example.com; " + email.utils.formatdate(when)
+                message["From"], message["Subject"] = sender, subject
+                message["Message-ID"] = f"<{name}@broker4.example.com>"
+                if auto:
+                    message["Auto-Submitted"] = "auto-replied"
+                message.set_content(body)
+                raw = message.as_bytes()
+                inbound.read_message(
+                    state, state["profile"], {ref: request}, set(), set(), ref, "ref", raw
+                )
+                box = mock.Mock()
+                box.messages.return_value = [(sender, subject, name, when, "", lambda: raw)]
+                digest.scan_mailbox(state, data, box)
+                return digest.short_id("mail", name)
+
+            def tasks() -> list[str]:
+                found: list[dict[str, Any]] = []
+                digest.build(state, data, structured=found)
+                return [a["key"] for a in found if a["ref"] == ref and a["kind"] == "use_form"]
+
+            first = deliver("first", now - 600, auto=True)
+            self.assertIn("use_form", request["answers"])
+            records.clear_mail(state, lambda m: m["ref"] == ref)
+            request["answered_at"] = now - 300
+            self.assertEqual(tasks(), [first])
+
+            deliver("quick", now - 270)
+            deliver("canned", now + 86400, auto=True)
+            self.assertEqual(request["state"], "answered")
+            self.assertEqual(tasks(), [first])
+
+            linked = deliver(
+                "linked", now + 90000, words + " https://broker4.example.com/optout", auto=True
+            )
+            self.assertEqual(tasks(), [first, linked])
+
+            later = deliver("later", now + 3 * 86400)
+            self.assertEqual(request["state"], "refused")
+            self.assertEqual(tasks(), [first, linked, later])
 
 
 if __name__ == "__main__":

@@ -54,6 +54,8 @@ class Imap:
 
     @contextlib.contextmanager
     def _session(self) -> Generator[Any]:
+        # Python's own error for a password it cannot send quotes part of it.
+        mailsettings.sendable(self.password)
         try:
             with inbound.reach(None, self.host, self.options) as box:
                 box.login(self.options["user"], self.password)
@@ -127,6 +129,7 @@ class Imap:
         password = mailsettings.password(self.profile, "SMTP", options)
         if not password:
             raise errors.Oops("No saved sending password. Run setup --mail smtp --remember.")
+        mailsettings.sendable(password)
         if "Date" not in message:
             message["Date"] = email.utils.formatdate()
         if "Message-ID" not in message:

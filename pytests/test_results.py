@@ -5,7 +5,7 @@ from collections.abc import Callable
 from typing import Any
 from unittest import mock
 
-from fuck_data_brokers import roster, storage, tracker
+from fuck_data_brokers import errors, roster, storage, tracker
 from test_dashboard import Base
 
 from fdb_dashboard import core, writes
@@ -56,6 +56,32 @@ class Results(Base):
         item = result["result"]["sections"][0]["items"][0]
         self.assertEqual(item["title"], "Northstar Records")
         self.assertTrue(item["link"].startswith("https://"))
+
+    def test_forms_load_missing_brokers(self) -> None:
+        def empty(state: dict[str, Any]) -> None:
+            state.update(brokers={}, requests={}, mail=[])
+
+        def load(state: dict[str, Any]) -> dict[str, Any]:
+            state["brokers"]["ca-1"] = {
+                "name": "Quarry Finder",
+                "email": "",
+                "website": "https://quarry.example.com",
+                "rights_url": "https://quarry.example.com/privacy",
+                "source": "Demo registry",
+            }
+            return {}
+
+        self.change(empty)
+        with mock.patch.object(roster, "load_brokers", side_effect=errors.Oops("Offline.")):
+            failed = self.run_command("forms")
+        self.assertFalse(failed["ok"], failed)
+        self.assertIn("Offline.", failed["message"])
+        with mock.patch.object(roster, "load_brokers", side_effect=load) as loaded:
+            result = self.run_command("forms")
+            self.run_command("forms")
+        loaded.assert_called_once()
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["result"]["sections"][0]["items"][0]["title"], "Quarry Finder")
 
     def test_chase(self) -> None:
         self.assertIn("Nobody to chase", self.run_command("chase")["message"])

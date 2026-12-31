@@ -26,6 +26,7 @@ from fuck_data_brokers import (
     regions,
     replies,
     storage,
+    templates,
     tracker,
 )
 
@@ -33,6 +34,8 @@ from . import config, core, i18n, mailbox, summary
 
 CLI = config.cli_name()
 CLOSED = {"done", "no_record"}
+# How upstream logs a repeated demand it ignored.
+IGNORED_REPEAT = "  Not counted as a second {kind}:"
 
 
 def clean(value: object) -> str:
@@ -138,9 +141,10 @@ def match_request(state: dict[str, Any], sender: str, subject: str, body: str, q
 
 def _read_reply(
     state: dict[str, Any], sender: str, subject: str | None, raw: bytes
-) -> tuple[str, str, str] | None:
-    """The request, kind and form link of a reply, or None if it should be ignored."""
+) -> tuple[str, str, str, dict[str, Any]] | None:
+    """The request, kind, form link and delivery details of a reply, or None to ignore it."""
     form = ""
+    delivery: dict[str, Any] = {}
     try:
         message = email.message_from_bytes(raw, policy=email.policy.default)
         text = inbound.message_text(message)
@@ -156,13 +160,16 @@ def _read_reply(
             company = broker.get("name", request["broker"])
         else:
             company = ""
+        automatic = inbound.automatic_reply(message)
         kind = replies.classify(
             text,
             state.get("learned", ()),
-            inbound.automatic_reply(message),
+            automatic,
             letter=request.get("body", "") if request else "",
             company=company,
         )
+        if request and kind in templates.ANSWERS:
+            delivery = {"automatic": automatic, "arrived": inbound.arrived_at(message)}
         if request and kind == "use_form":
             form = formcheck.form_link(text, broker, state["profile"], ref)
     except (ValueError, LookupError, TypeError, AttributeError):
@@ -170,7 +177,7 @@ def _read_reply(
         kind = "unclear"
     if sender.split("@")[0] in inbound.DAEMONS:
         kind = "bounced"
-    return ref, kind, form
+    return ref, kind, form, delivery
 
 
 def scan_mailbox(state: dict[str, Any], data: dict[str, Any], box: Any) -> None:
@@ -195,7 +202,7 @@ def scan_mailbox(state: dict[str, Any], data: dict[str, Any], box: Any) -> None:
         if reply is None:
             cache[key] = {"ignore": True}
             continue
-        ref, kind, form = reply
+        ref, kind, form, delivery = reply
         cache[key] = {
             "ref": ref,
             "unmatched": not bool(ref),
@@ -205,6 +212,7 @@ def scan_mailbox(state: dict[str, Any], data: dict[str, Any], box: Any) -> None:
             "time": stamp,
             "kind": kind,
             "form": form,
+            **delivery,
         }
     data["last_scan"] = started
 
@@ -303,6 +311,59 @@ def _covered_by_request(request: dict[str, Any], kind: Any) -> bool:
         "answered",
         "refused",
     )
+
+
+def _demands(
+    state: dict[str, Any], messages: list[tuple[str, dict[str, Any]]]
+) -> dict[tuple[str, str], list[tuple[str, dict[str, Any]]]]:
+    """Demands and refusals from senders upstream listens to, by request and kind."""
+    groups: dict[tuple[str, str], list[tuple[str, dict[str, Any]]]] = {}
+    for key, item in messages:
+        ref, kind = item.get("ref") or "", item.get("kind") or ""
+        request = state["requests"].get(ref)
+        if not request or kind not in templates.ANSWERS or kind not in request.get("answers", ()):
+            continue
+        broker = state.get("brokers", {}).get(request["broker"], {})
+        sender = item.get("sender", "")
+        if inbound.writes_for(broker, sender) or inbound.platform(sender):
+            groups.setdefault((ref, kind), []).append((key, item))
+    return groups
+
+
+def _repeat_candidates(
+    request: dict[str, Any],
+    broker: dict[str, Any],
+    group: list[tuple[str, dict[str, Any]]],
+    count: int,
+) -> list[str]:
+    """Up to `count` later copies of a demand that upstream would ignore."""
+    # The first copy prompted the answer, so it always stays.
+    links = {group[0][1].get("form") or ""}
+    found: list[tuple[str, bool]] = []
+    for key, item in group[1:]:
+        link = item.get("form") or ""
+        new_link = bool(link) and link not in links
+        links.add(link)
+        arrived = item.get("arrived", item.get("time", 0))
+        if replies.answers_nothing(
+            request, broker, item["kind"], bool(item.get("automatic")), arrived
+        ):
+            found.append((key, new_link))
+    # A later answer moves answered_at forward, so the newest candidates fit best.
+    return [key for key, new_link in found[-count:] if not new_link]
+
+
+def _ignored_repeats(state: dict[str, Any], messages: list[tuple[str, dict[str, Any]]]) -> set[str]:
+    """Keys of repeated demands that upstream did not count as a second refusal."""
+    ignored: set[str] = set()
+    for (ref, kind), group in _demands(state, messages).items():
+        request = state["requests"][ref]
+        marker = IGNORED_REPEAT.format(kind=kind)
+        count = sum(marker in line for line in request.get("log", []))
+        if count:
+            broker = state.get("brokers", {}).get(request["broker"], {})
+            ignored.update(_repeat_candidates(request, broker, group, count))
+    return ignored
 
 
 class _Digest:
@@ -488,10 +549,11 @@ class _Digest:
             key=lambda pair: pair[1].get("time", 0),
         )
         items = [item for _, item in messages]
+        ignored = _ignored_repeats(self.state, messages)
         for index, (key, item) in enumerate(messages):
             ref = item.get("ref")
             request = self.requests.get(ref)
-            if ref and not request:
+            if (ref and not request) or key in ignored:
                 continue
             if request and self.stale_reply(item, request, items[index + 1 :], form_refs):
                 continue
